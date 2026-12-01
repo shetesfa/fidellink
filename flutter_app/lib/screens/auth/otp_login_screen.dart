@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
+import '../dashboard/home_screen.dart';
 
 class OtpLoginScreen extends StatefulWidget {
   const OtpLoginScreen({super.key});
@@ -65,8 +66,17 @@ class _OtpLoginScreenState extends State<OtpLoginScreen> {
     setState(() => _isLoading = false);
 
     if (result.success) {
-      // Pop back to root router which automatically displays HomeScreen when authenticated
-      Navigator.of(context).popUntil((route) => route.isFirst);
+      // Navigate explicitly to HomeScreen. The old code did
+      // popUntil(isFirst) trusting the root router to switch to HomeScreen
+      // once AuthProvider became authenticated — but live (Dec 1, 2026)
+      // the verify succeeded and the token WAS saved (a reload showed the
+      // dashboard) while the user was still bounced back to the login
+      // screen. pushAndRemoveUntil mirrors the working VerifyEmailScreen
+      // pattern and does not depend on the root-router switch.
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const HomeScreen()),
+        (route) => false,
+      );
     } else {
       setState(() {
         _isSuccess = false;
