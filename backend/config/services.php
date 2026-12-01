@@ -14,6 +14,18 @@ return [
         'redirect' => env('GOOGLE_REDIRECT_URI'),
     ],
 
+    // Mail via Postmark HTTPS API (MAIL_MAILER=postmark). Gmail SMTP ports
+    // 587 and 465 are both blocked/timing-out from Render Free, so mail
+    // goes over HTTPS instead. The token lives in the Render dashboard
+    // (POSTMARK_TOKEN, sync: false) — never in this file. The sender
+    // address (MAIL_FROM_ADDRESS) must be a verified Postmark sender
+    // signature. Added Dec 1, 2026 — this entry was missing (the default
+    // Laravel services.php was replaced by this file), so the postmark
+    // mailer had no token before.
+    'postmark' => [
+        'token' => env('POSTMARK_TOKEN'),
+    ],
+
     // Added in a later stage (AI assistant) - listed now so .env is ready
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),

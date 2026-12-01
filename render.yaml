@@ -19,12 +19,20 @@ services:
         value: sqlite
       - key: DB_DATABASE
         value: /var/www/html/database/database.sqlite
+      # Mail goes via the Postmark HTTPS API, NOT Gmail SMTP: Render Free
+      # cannot reach smtp.gmail.com on ports 587 or 465 (connection timeout,
+      # Dec 1, 2026). MAIL_MAILER=postmark + POSTMARK_TOKEN below. The Gmail
+      # SMTP vars underneath are kept only as a fallback record.
       - key: MAIL_MAILER
-        value: smtp
+        value: postmark
+      # Postmark Server API Token: set in the Render dashboard (sync: false).
+      # Never put the real value in this file.
+      - key: POSTMARK_TOKEN
+        sync: false
       - key: MAIL_HOST
         value: smtp.gmail.com
       - key: MAIL_PORT
-        value: "587"
+        value: "465"
       - key: MAIL_USERNAME
         value: tesfahunbaye6@gmail.com
       # Real Gmail app password: set in the Render dashboard (sync: false).
@@ -33,7 +41,7 @@ services:
       - key: MAIL_PASSWORD
         sync: false
       - key: MAIL_ENCRYPTION
-        value: tls
+        value: ssl
       - key: MAIL_FROM_ADDRESS
         value: tesfahunbaye6@gmail.com
       - key: MAIL_FROM_NAME
