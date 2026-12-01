@@ -1,0 +1,57 @@
+name: Deploy Flutter web to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'flutter_app/**'
+      - '.github/workflows/flutter-web.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Configure API URL
+        working-directory: flutter_app
+        run: |
+          cat > .env <<'EOF'
+          API_BASE_URL=https://fidellink-api.onrender.com/api
+          REVERB_HOST=fidellink-api.onrender.com
+          REVERB_PORT=443
+          REVERB_USE_TLS=true
+          REVERB_APP_KEY=edulink-local-2026-4cd7a08f
+          EOF
+      - name: Install dependencies
+        working-directory: flutter_app
+        run: flutter pub get
+      - name: Build web
+        working-directory: flutter_app
+        run: flutter build web --release --base-href /fidellink/
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: flutter_app/build/web
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
