@@ -285,7 +285,12 @@ class AuthProvider extends ChangeNotifier {
     // this awaited the API request first, leaving the user stuck on the
     // settings page while a disconnected server timed out.
     await SecureStorageService.clearToken();
-    await LocalDatabase.putCache('current_user', '');
+    // The cache write must never abort logout either: on web the sqflite
+    // database is unavailable, so a throw here used to kill logout before
+    // the status changed and left the Log Out button dead.
+    try {
+      await LocalDatabase.putCache('current_user', '');
+    } catch (_) {}
 
     currentUser = null;
     status = AuthStatus.unauthenticated;

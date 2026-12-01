@@ -2,11 +2,17 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// Sets up the on-device database so the app keeps working with no
 /// internet - the same file lives on phones and desktop computers, just
 /// accessed through a different low-level driver depending on platform.
+///
+/// On web there is no sqflite database at all, so the generic cache helpers
+/// (putCache/getCache) use SharedPreferences instead. Without this, every
+/// cache call threw on web — which aborted logout() before the status
+/// changed (dead Log Out button) and broke session restore after reload.
 class LocalDatabase {
   static Database? _db;
 
@@ -78,6 +84,11 @@ class LocalDatabase {
 
   /// Generic helpers used by the caching layer (see cache_service.dart)
   static Future<void> putCache(String key, String jsonValue) async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('edulink_cache_$key', jsonValue);
+      return;
+    }
     final db = await instance;
     await db.insert(
       'cache',
@@ -87,6 +98,10 @@ class LocalDatabase {
   }
 
   static Future<String?> getCache(String key) async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString('edulink_cache_$key');
+    }
     final db = await instance;
     final rows = await db.query('cache', where: 'cache_key = ?', whereArgs: [key]);
     return rows.isEmpty ? null : rows.first['json_value'] as String;
