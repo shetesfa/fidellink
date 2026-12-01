@@ -27,7 +27,8 @@
         "laravel/socialite": "^5.15",
         "php": "^8.2",
         "spatie/laravel-permission": "^6.9",
-        "symfony/brevo-mailer": "^7.3"
+        "symfony/brevo-mailer": "^7.3",
+        "symfony/http-client": "^7.3"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",

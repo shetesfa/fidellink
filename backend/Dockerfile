@@ -15,7 +15,7 @@ WORKDIR /var/www/html
 # Build context is backend/ (Render Root Directory = backend)
 COPY . /var/www/html
 
-RUN composer require symfony/brevo-mailer:^7.3 --no-interaction --no-scripts \
+RUN composer require symfony/brevo-mailer:^7.3 symfony/http-client:^7.3 --no-interaction --no-scripts \
  && composer install --no-dev --optimize-autoloader --no-interaction --no-scripts \
  && chown -R www-data:www-data storage bootstrap/cache database \
  && chmod -R 775 storage bootstrap/cache
