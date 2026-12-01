@@ -10,9 +10,13 @@
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
     # Redirect Trailing Slashes If Not A Folder...
+    # NOTE (Render): the stock rule `RewriteRule ^ %1` lets Apache build the
+    # redirect URL from its own scheme/port, so /api/ redirected to
+    # http://fidellink-api.onrender.com:10000/api (unreachable). Build the
+    # public https URL from the Host header instead.
     RewriteCond %{REQUEST_FILENAME} !-d
     RewriteCond %{REQUEST_URI} (.+)/$
-    RewriteRule ^ %1 [L,R=301]
+    RewriteRule ^ https://%{HTTP_HOST}%1 [L,R=301]
 
     # Send Requests To Front Controller...
     RewriteCond %{REQUEST_FILENAME} !-d
