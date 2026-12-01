@@ -13,6 +13,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Behind Render + Cloudflare the app only sees the internal port
+        // (10000) unless it trusts the proxy headers — without this, /api/
+        // redirects to http://fidellink-api.onrender.com:10000/api.
+        $middleware->trustProxies(at: '*');
+
         $middleware->api(prepend: [
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class,
         ]);
