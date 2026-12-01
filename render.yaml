@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: fidellink-api
+    env: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/
+    envVars:
+      - key: APP_NAME
+        value: EduLink
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: APP_URL
+        value: https://fidellink-api.onrender.com
+      - key: DB_CONNECTION
+        value: sqlite
+      - key: DB_DATABASE
+        value: /var/www/html/database/database.sqlite
+      - key: MAIL_MAILER
+        value: log
+      - key: BROADCAST_CONNECTION
+        value: log
+      - key: QUEUE_CONNECTION
+        value: sync
+      - key: CACHE_STORE
+        value: file
+      - key: SESSION_DRIVER
+        value: file
+      # APP_KEY is intentionally NOT in this file: set it in the Render
+      # dashboard (fresh key, never the leaked one from .env.example).
+      - key: APP_KEY
+        sync: false
