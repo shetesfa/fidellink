@@ -65,6 +65,18 @@ return [
             'transport' => 'resend',
         ],
 
+        // Brevo HTTPS API mailer (custom driver, registered in
+        // App\Providers\AppServiceProvider via Mail::extend('brevo')).
+        // Gmail SMTP is blocked from Render Free, Resend needs a verified
+        // domain and Postmark needs a private-domain work email — Brevo
+        // (free 300/day, Gmail sender) is the mailer that works here.
+        // Added Dec 1, 2026. Requires symfony/brevo-mailer (see
+        // composer.json / Dockerfile) and BREVO_API_KEY in Render.
+        'brevo' => [
+            'transport' => 'brevo',
+            'key' => env('BREVO_API_KEY'),
+        ],
+
         'sendmail' => [
             'transport' => 'sendmail',
             'path' => env('MAIL_SENDMAIL_PATH', '/usr/sbin/sendmail -bs -i'),

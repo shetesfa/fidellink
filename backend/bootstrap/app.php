@@ -34,4 +34,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(function ($request, \Throwable $e) {
             return $request->is('api/*') || $request->expectsJson();
         });
-    })->create();
+    })
+    ->withProviders([
+        // Registers the Brevo HTTPS mail transport (Mail::extend('brevo')).
+        \App\Providers\AppServiceProvider::class,
+    ])->create();

@@ -19,15 +19,18 @@ services:
         value: sqlite
       - key: DB_DATABASE
         value: /var/www/html/database/database.sqlite
-      # Mail goes via the Postmark HTTPS API, NOT Gmail SMTP: Render Free
+      # Mail goes via the Brevo HTTPS API, NOT Gmail SMTP: Render Free
       # cannot reach smtp.gmail.com on ports 587 or 465 (connection timeout,
-      # Dec 1, 2026). MAIL_MAILER=postmark + POSTMARK_TOKEN below. The Gmail
-      # SMTP vars underneath are kept only as a fallback record.
+      # Dec 1, 2026). Resend needs a verified domain and Postmark needs a
+      # private-domain work email for sign-up — both unavailable — so Brevo
+      # (free 300/day, Gmail sender) is the mailer. MAIL_MAILER=brevo +
+      # BREVO_API_KEY below. The Gmail SMTP vars underneath are kept only
+      # as a fallback record.
       - key: MAIL_MAILER
-        value: postmark
-      # Postmark Server API Token: set in the Render dashboard (sync: false).
+        value: brevo
+      # Brevo API key: set in the Render dashboard (sync: false).
       # Never put the real value in this file.
-      - key: POSTMARK_TOKEN
+      - key: BREVO_API_KEY
         sync: false
       - key: MAIL_HOST
         value: smtp.gmail.com
