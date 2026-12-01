@@ -1,0 +1,7 @@
+node_modules/
+.e2e_state.json
+test-results/
+playwright-report/
+blob-report/
+.tmp_harness_*/
+.env
