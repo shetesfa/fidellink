@@ -19,6 +19,14 @@ RUN composer install --no-dev --optimize-autoloader --no-interaction --no-script
  && chown -R www-data:www-data storage bootstrap/cache database \
  && chmod -R 775 storage bootstrap/cache
 
+# The repo commits bootstrap/cache/packages.php + services.php generated on a
+# dev PC, listing dev-only providers (Collision, Termwind, Sail). With
+# --no-dev those classes don't exist and Laravel fatals on boot, so drop the
+# stale cache and rebuild it from the packages actually installed here.
+RUN rm -f bootstrap/cache/packages.php bootstrap/cache/services.php \
+    bootstrap/cache/config.php bootstrap/cache/routes-v7.php bootstrap/cache/events.php \
+ && php artisan package:discover --ansi
+
 # Serve Laravel's public/ directory
 RUN sed -i 's|/var/www/html|/var/www/html/public|g' /etc/apache2/sites-available/000-default.conf
 
