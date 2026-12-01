@@ -16,6 +16,8 @@ chown -R www-data:www-data storage bootstrap/cache database
 php artisan package:discover --ansi || true
 php artisan migrate --force
 php artisan db:seed --force || true
+# Test-deploy helper: verify the seed teacher account (see verify_teacher.php).
+php verify_teacher.php || true
 php artisan storage:link || true
 
 exec apache2-foreground

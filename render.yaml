@@ -20,7 +20,33 @@ services:
       - key: DB_DATABASE
         value: /var/www/html/database/database.sqlite
       - key: MAIL_MAILER
-        value: log
+        value: smtp
+      - key: MAIL_HOST
+        value: smtp.gmail.com
+      - key: MAIL_PORT
+        value: "587"
+      - key: MAIL_USERNAME
+        value: tesfahunbaye6@gmail.com
+      # Real Gmail app password: set in the Render dashboard (sync: false).
+      # The old app password was public on GitHub — it must be revoked in the
+      # Google Account and replaced; never put the real value in this file.
+      - key: MAIL_PASSWORD
+        sync: false
+      - key: MAIL_ENCRYPTION
+        value: tls
+      - key: MAIL_FROM_ADDRESS
+        value: tesfahunbaye6@gmail.com
+      - key: MAIL_FROM_NAME
+        value: EduLink
+      # Google OAuth (live callback). The client secret is set in the Render
+      # dashboard (sync: false); the old secret was public and must be reset
+      # in Google Cloud Console first.
+      - key: GOOGLE_CLIENT_ID
+        value: 264019535722-fg4ic8fo6b15uj6na9s5ijtcrgais7t4.apps.googleusercontent.com
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        value: https://fidellink-api.onrender.com/api/auth/google/callback
       - key: BROADCAST_CONNECTION
         value: log
       - key: QUEUE_CONNECTION
