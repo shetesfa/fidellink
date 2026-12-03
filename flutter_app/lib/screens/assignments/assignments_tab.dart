@@ -187,6 +187,7 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
   Map<String, dynamic>? _data;
   bool _isLoading = true;
   bool _isTeacher = false;
+  String? _error;
 
   @override
   void initState() {
@@ -195,12 +196,20 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
     final result = await _api.safeCall(() => _api.dio.get('/assignments/${widget.assignmentId}'));
-    if (result.success && result.data != null) {
-      setState(() => _data = result.data!['data']);
-    }
-    setState(() => _isLoading = false);
+    if (!mounted) return;
+    setState(() {
+      _isLoading = false;
+      if (result.success && result.data != null && result.data!['data'] != null) {
+        _data = result.data!['data'];
+      } else {
+        _error = result.message.isNotEmpty ? result.message : 'Could not load assignment.';
+      }
+    });
   }
 
   @override
@@ -220,7 +229,26 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : assignment == null
-              ? const Center(child: Text('Could not load assignment.'))
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.cloud_off_outlined, size: 48, color: Colors.grey),
+                        const SizedBox(height: 12),
+                        Text(_error ?? 'Could not load assignment.', textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _load,
+                          icon: const Icon(Icons.refresh, size: 18),
+                          label: const Text('Retry'),
+                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF7C3AED)),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
               : _isTeacher
                   ? _TeacherView(data: _data!, onRefresh: _load)
                   : _StudentView(data: _data!, assignmentId: widget.assignmentId, onRefresh: _load),

@@ -7,6 +7,7 @@ import '../ai/ai_screen.dart';
 import '../classes/classes_list_screen.dart';
 import '../classes/create_class_dialog.dart';
 import '../labs/labs_list_screen.dart';
+import '../assignments/assignments_tab.dart';
 
 
 // Brand colors matching the web app
@@ -266,7 +267,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ],
       const SizedBox(height: 20),
       // Continue Learning
-      _buildContinueLearning(recentLessons),
+      _buildContinueLearning(recentLessons, (stats['classes'] ?? 0) > 0),
       const SizedBox(height: 20),
       // Recent notifications
       if (notifications.isNotEmpty) _buildNotifications(notifications),
@@ -511,7 +512,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildContinueLearning(List<Map<String, dynamic>> lessons) {
+  Widget _buildContinueLearning(List<Map<String, dynamic>> lessons, bool hasClasses) {
     return _SectionCard(
       title: 'Continue Learning',
       trailing: InkWell(
@@ -525,7 +526,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 children: [
                   const Icon(Icons.menu_book_outlined, color: EduColors.textMuted, size: 32),
                   const SizedBox(height: 8),
-                  const Text('Join a class to start learning', style: TextStyle(color: EduColors.textMuted, fontSize: 13)),
+                  Text(hasClasses ? 'No lessons in your classes yet' : 'Join a class to start learning', style: const TextStyle(color: EduColors.textMuted, fontSize: 13)),
                   const SizedBox(height: 10),
                   TextButton.icon(
                     onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ClassesListScreen())),
@@ -648,19 +649,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             )
           : Column(
-              children: pending.take(5).map((s) => ListTile(
-                dense: true,
-                leading: Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(8)),
-                  child: const Icon(Icons.description_outlined, color: Color(0xFFF97316), size: 16),
-                ),
-                title: Text(s['student_name'] ?? '', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                subtitle: Text(s['assignment_title'] ?? '', style: const TextStyle(fontSize: 11, color: EduColors.textMuted)),
-                trailing: const Icon(Icons.chevron_right, size: 16, color: EduColors.textMuted),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 0),
-              )).toList(),
+              children: pending.take(5).map((s) {
+                final studentName = (s['student_name'] as String?)?.isNotEmpty == true
+                    ? s['student_name'] as String
+                    : '${(s['student'] as Map<String, dynamic>?)?['first_name'] ?? ''} ${(s['student'] as Map<String, dynamic>?)?['last_name'] ?? ''}'.trim();
+                final assignmentId = s['assignment_id'] as int?;
+                return ListTile(
+                  dense: true,
+                  leading: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(8)),
+                    child: const Icon(Icons.description_outlined, color: Color(0xFFF97316), size: 16),
+                  ),
+                  title: Text(studentName.isEmpty ? 'Student' : studentName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  subtitle: Text(s['assignment_title'] ?? '', style: const TextStyle(fontSize: 11, color: EduColors.textMuted)),
+                  trailing: const Icon(Icons.chevron_right, size: 16, color: EduColors.textMuted),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 0),
+                  onTap: assignmentId != null
+                      ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AssignmentDetailScreen(assignmentId: assignmentId)))
+                      : null,
+                );
+              }).toList(),
             ),
     );
   }

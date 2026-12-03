@@ -21,6 +21,16 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
+  // Bumped each time the Home tab is selected so the dashboard reloads
+  // fresh data (it otherwise stays stale inside the IndexedStack).
+  int _dashboardVersion = 0;
+
+  void _onDestinationSelected(int i) {
+    setState(() {
+      if (i == 0) _dashboardVersion++;
+      _index = i;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final isAdmin = role == 'school_admin' || role == 'super_admin' || role == 'admin';
 
     final screens = [
-      const DashboardScreen(),
+      DashboardScreen(key: ValueKey(_dashboardVersion)),
       const ClassesListScreen(),
       const StudyRoomsScreen(),
       const GradePackScreen(),
@@ -56,7 +66,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   NavigationRail(
                     extended: true,
                     selectedIndex: _index,
-                    onDestinationSelected: (i) => setState(() => _index = i),
+                    onDestinationSelected: _onDestinationSelected,
                     labelType: null,
                     minExtendedWidth: 238,
                     minWidth: 76,
@@ -173,7 +183,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildNavBar(bool isAdmin) {
     return NavigationBar(
       selectedIndex: _index,
-      onDestinationSelected: (i) => setState(() => _index = i),
+      onDestinationSelected: _onDestinationSelected,
       backgroundColor: Colors.white,
       indicatorColor: const Color(0xFFEDE9FE),
       labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
