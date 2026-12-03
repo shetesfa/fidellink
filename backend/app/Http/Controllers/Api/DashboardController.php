@@ -6,6 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\AppNotification;
 use App\Models\Assignment;
 use App\Models\AssignmentSubmission;
+use App\Models\Lesson;
+use App\Models\LessonView;
+use App\Models\Quiz;
+use App\Models\QuizAttempt;
 use App\Models\User;
 use App\Models\SchoolClass;
 use Illuminate\Http\Request;
@@ -38,7 +42,7 @@ class DashboardController extends Controller
             ->with('teacher')
             ->withCount('lessons')
             ->get();
-        $classIds = $enrolledClasses->pluck('classes.id');
+        $classIds = $enrolledClasses->pluck('id');
 
         $upcomingAssignments = Assignment::whereIn('class_id', $classIds)
             ->where('is_published', true)
@@ -57,18 +61,20 @@ class DashboardController extends Controller
                 ];
             });
 
-        $recentLessons = \App\Models\Lesson::whereIn('class_id', $classIds)
+        $viewedLessonIds = LessonView::where('user_id', $user->id)->pluck('lesson_id')->all();
+
+        $recentLessons = Lesson::whereIn('class_id', $classIds)
             ->where('is_published', true)
             ->with('schoolClass')
             ->latest()
             ->limit(5)
             ->get()
-            ->map(function ($l) {
+            ->map(function ($l) use ($viewedLessonIds) {
                 return [
                     'id' => $l->id,
                     'title' => $l->title,
                     'class_name' => $l->schoolClass->name ?? 'Class',
-                    'progress' => 0,
+                    'progress' => in_array($l->id, $viewedLessonIds) ? 100 : 0,
                 ];
             });
 
@@ -88,9 +94,11 @@ class DashboardController extends Controller
             'role' => 'student',
             'stats' => [
                 'classes' => $enrolledClasses->count(),
-                'lessons' => \App\Models\Lesson::whereIn('class_id', $classIds)->count(),
+                'lessons' => LessonView::where('user_id', $user->id)
+                    ->whereIn('lesson_id', Lesson::whereIn('class_id', $classIds)->pluck('id'))
+                    ->count(),
                 'assignments' => AssignmentSubmission::where('student_id', $user->id)->count(),
-                'avg_quiz' => (int) round($user->quizAttempts()->avg('score_percent') ?? 0),
+                'avg_quiz' => (int) round($user->quizAttempts()->avg('percentage') ?? 0),
             ],
             'enrolled_classes_count' => $enrolledClasses->count(),
             'classes' => $enrolledClasses,
@@ -107,15 +115,29 @@ class DashboardController extends Controller
         $classes = $user->classesTaught()->withCount(['students', 'lessons'])->get();
         $classIds = $classes->pluck('id');
 
-        $ungradedCount = AssignmentSubmission::whereIn(
-            'assignment_id',
-            Assignment::whereIn('class_id', $classIds)->pluck('id')
-        )->where('status', 'submitted')->count();
+        $pendingAssignmentIds = Assignment::whereIn('class_id', $classIds)->pluck('id');
 
-        $recentSubmissions = AssignmentSubmission::whereIn(
-            'assignment_id',
-            Assignment::whereIn('class_id', $classIds)->pluck('id')
-        )->with('student', 'assignment')->latest('submitted_at')->limit(10)->get();
+        $ungradedCount = AssignmentSubmission::whereIn('assignment_id', $pendingAssignmentIds)
+            ->whereIn('status', ['submitted', 'late'])->count();
+
+        $recentSubmissions = AssignmentSubmission::whereIn('assignment_id', $pendingAssignmentIds)
+            ->whereIn('status', ['submitted', 'late'])
+            ->with('student', 'assignment')->latest('submitted_at')->limit(10)->get()
+            ->map(function ($s) {
+                return [
+                    'id' => $s->id,
+                    'assignment_id' => $s->assignment_id,
+                    'assignment_title' => $s->assignment->title ?? '',
+                    'student_name' => $s->student ? $s->student->fullName() : '',
+                    'submitted_at' => $s->submitted_at,
+                    'status' => $s->status,
+                ];
+            });
+
+        $avgQuiz = (int) round(QuizAttempt::whereIn(
+            'quiz_id',
+            Quiz::whereIn('class_id', $classIds)->pluck('id')
+        )->avg('percentage') ?? 0);
 
         return [
             'role' => 'teacher',
@@ -123,7 +145,7 @@ class DashboardController extends Controller
                 'total_classes' => $classes->count(),
                 'total_students' => $classes->sum('students_count'),
                 'pending_grades' => $ungradedCount,
-                'avg_quiz' => 0,
+                'avg_quiz' => $avgQuiz,
             ],
             'classes' => $classes,
             'total_students' => $classes->sum('students_count'),
