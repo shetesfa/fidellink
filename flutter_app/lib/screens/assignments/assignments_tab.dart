@@ -620,6 +620,11 @@ class _StudentViewState extends State<_StudentView> {
     final assignment = widget.data['assignment'] as Map<String, dynamic>;
     final mySubmission = widget.data['my_submission'] as Map<String, dynamic>?;
     final isGraded = mySubmission?['status'] == 'graded';
+    // The API returns score / max_score as decimal strings ("90.00").
+    // Parse them once here: dividing a String throws inside build(),
+    // and in release mode that leaves the page blank grey.
+    final gradedScore = double.tryParse('${mySubmission?['score'] ?? 0}') ?? 0;
+    final gradedMax = double.tryParse('${assignment['max_score'] ?? 100}') ?? 100;
     final submittedFiles = (mySubmission?['files'] as List? ?? []);
 
     return ListView(
@@ -695,7 +700,7 @@ class _StudentViewState extends State<_StudentView> {
                         child: Column(
                           children: [
                             Text(
-                              '${((mySubmission['score'] ?? 0) / (assignment['max_score'] ?? 100) * 100).toStringAsFixed(0)}%',
+                              '${(gradedScore / (gradedMax == 0 ? 1 : gradedMax) * 100).toStringAsFixed(0)}%',
                               style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED)),
                             ),
                             const Text('Percentage', style: TextStyle(fontSize: 10, color: Colors.grey)),

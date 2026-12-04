@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'l10n/app_localizations.dart';
 import 'core/connectivity_service.dart';
+import 'core/route_observer.dart';
 import 'core/api_config.dart';
 import 'providers/auth_provider.dart';
 import 'providers/class_provider.dart';
@@ -98,6 +99,7 @@ class EduLinkApp extends StatelessWidget {
       child: Consumer<SettingsProvider>(
         builder: (context, settings, _) {
           return MaterialApp(
+            navigatorObservers: [routeObserver],
             title: 'ፊደልሊንክ',
             debugShowCheckedModeBanner: false,
             theme: ThemeData(

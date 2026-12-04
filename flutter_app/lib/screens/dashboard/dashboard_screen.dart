@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
+import '../../core/route_observer.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../ai/ai_screen.dart';
@@ -42,7 +43,7 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
   final _api = ApiClient();
   Map<String, dynamic>? _data;
   bool _isLoading = true;
@@ -54,8 +55,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() { _isLoading = true; _error = null; });
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) routeObserver.subscribe(this, route);
+  }
+
+  @override
+  void dispose() {
+    routeObserver.unsubscribe(this);
+    super.dispose();
+  }
+
+  /// A pushed page (e.g. an assignment detail) was closed and we are back
+  /// on Home — reload quietly so counts like Pending Grades are current
+  /// instead of showing the pre-grading numbers.
+  @override
+  void didPopNext() {
+    _load(silent: true);
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    // Silent reloads (returning from a pushed page) keep the current
+    // content on screen instead of flashing the loading skeleton.
+    if (!silent || _data == null) {
+      setState(() { _isLoading = true; _error = null; });
+    }
     final result = await _api.safeCall(() => _api.dio.get('/dashboard'));
     if (mounted) {
       setState(() {
