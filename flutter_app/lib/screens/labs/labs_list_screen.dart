@@ -75,6 +75,21 @@ class _LabsListScreenState extends State<LabsListScreen>
       badge: 'Three.js',
     ),
     const _LabCard(
+      id: 'phys_interactive_lab',
+      subject: 'Physics',
+      title: 'Interactive Physics Lab (Circuits & Mechanics)',
+      subtitle: 'DC Circuits · Projectile · Pendulum · Quiz',
+      description: 'Build DC circuits with live Ohm\'s Law meters, launch projectiles on Earth/Moon/Mars, and test pendulum physics.',
+      icon: '🔌',
+      gradient: [Color(0xFFF59E0B), Color(0xFFEA580C)],
+      glowColor: Color(0xFFF59E0B),
+      assetPath: 'web_assets/physics/interactive_lab/viewer.html',
+      extraTabs: [
+        LabTab(label: '5 Simulations', assetPath: 'web_assets/physics/simulations/viewer.html'),
+      ],
+      badge: 'Interactive Lab',
+    ),
+    const _LabCard(
       id: 'phys_simulations',
       subject: 'Physics',
       title: 'Physics Simulations',
