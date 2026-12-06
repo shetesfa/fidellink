@@ -85,45 +85,30 @@ class TextbookAiController extends Controller
             }
         }
 
-        // 3. Search the textbook database
-        $pages = $this->searchTextbook($searchQuery, $grades, $subjects);
+        // 3. Search the textbook database (including indexed sections & adjacent N+1 pages)
+        $pages = $this->searchTextbook($searchQuery, $grades, $subjects, $intent, $resolvedTopic);
 
         // If no pages match the search query, fallback to searching just the resolved topic
         if (empty($pages) && !empty($resolvedTopic) && $searchQuery !== $resolvedTopic) {
-            $pages = $this->searchTextbook($resolvedTopic, $grades, $subjects);
+            $pages = $this->searchTextbook($resolvedTopic, $grades, $subjects, $intent, $resolvedTopic);
         }
 
         if (empty($pages)) {
             return $this->fallbackResponse($question, $grades, $language);
         }
 
-        $suggestedActions = ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'];
+        $suggestedActions = ['Explain more', 'Give 2 examples', 'Quiz me', 'Show textbook page'];
 
         // 4. Build teaching prompt
         $prompt = $this->buildTeachingPrompt($question, $pages, $grades, $language, $intent, $resolvedTopic);
 
-        // 5. Try Ollama (Fast check: max 2s connect timeout, 15s generation timeout)
-        $aiResponse = $this->callOllama($prompt);
-
-        if ($aiResponse['success']) {
-            return response()->json([
-                'success'           => true,
-                'response'          => $aiResponse['text'],
-                'provider'          => 'EduLink AI (Local Ollama ' . $this->ollamaModel . ')',
-                'pages'             => $this->formatPageRefs($pages),
-                'grades'            => $grades,
-                'intent'            => $intent,
-                'suggested_actions' => $suggestedActions,
-            ]);
-        }
-
-        // 6. Try Cloud AI Router (Gemini, Groq, Cohere, Mistral, HuggingFace)
-        $routerResponse = $this->aiRouter->ask($prompt, ['language' => $language]);
+        // 5. Try Free Cloud AI Router FIRST (Gemini, Groq, Cohere, Mistral, HuggingFace)
+        $routerResponse = $this->aiRouter->ask($prompt, ['language' => $language, 'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN)]);
         if ($routerResponse['success'] && !str_contains($routerResponse['provider'] ?? '', 'EduLink Educational AI')) {
             return response()->json([
                 'success'           => true,
                 'response'          => $routerResponse['response'],
-                'provider'          => $routerResponse['provider'] ?? 'EduLink Cloud AI',
+                'provider'          => $routerResponse['provider'] ?? 'ፊደልሊንክ Cloud AI',
                 'pages'             => $this->formatPageRefs($pages),
                 'grades'            => $grades,
                 'intent'            => $intent,
@@ -131,8 +116,24 @@ class TextbookAiController extends Controller
             ]);
         }
 
-        // 7. Ollama & Cloud offline — return instant textbook database search result
-        return $this->searchOnlyResponse($pages, $question, $intent, $resolvedTopic);
+        // 6. Optional Local Ollama fallback (only if USE_LOCAL_OLLAMA=true)
+        if (filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN)) {
+            $aiResponse = $this->callOllama($prompt);
+            if ($aiResponse['success']) {
+                return response()->json([
+                    'success'           => true,
+                    'response'          => $aiResponse['text'],
+                    'provider'          => 'ፊደልሊንክ AI (Local Ollama ' . $this->ollamaModel . ')',
+                    'pages'             => $this->formatPageRefs($pages),
+                    'grades'            => $grades,
+                    'intent'            => $intent,
+                    'suggested_actions' => $suggestedActions,
+                ]);
+            }
+        }
+
+        // 7. Cloud & Ollama offline — return instant textbook database search result
+        return $this->searchOnlyResponse($pages, $question, $intent, $resolvedTopic, $language);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -352,21 +353,91 @@ class TextbookAiController extends Controller
         return '"' . str_replace('"', '', $clean) . '"';
     }
 
-    private function searchTextbook(string $query, array $grades, array $subjects): array
+    private function searchTextbook(string $query, array $grades, array $subjects, string $intent = 'new_topic', string $resolvedTopic = ''): array
     {
         $db = $this->openDb();
         if (!$db) return [];
 
         $gradePlaceholders = implode(',', array_fill(0, count($grades), '?'));
+        $hasSectionsTable = (bool) $db->query("SELECT name FROM sqlite_master WHERE type='table' AND name='textbook_sections'")->fetchColumn();
 
-        // 1. Check for specific Unit and Exercise numbers in the query (e.g. Unit 2, Exercise 2.1)
+        // 1. Check for specific Unit / Exercise / Example numbers in the query
         preg_match('/(?i)unit\s*(\d+)/', $query, $uMatch);
         preg_match('/(?i)exercise\s*([\d\.]+)/', $query, $eMatch);
+        preg_match('/(?i)example\s*([\d\.]+)/', $query, $exMatch);
 
         $unitNum = $uMatch[1] ?? null;
         $exNum   = $eMatch[1] ?? null;
+        $exampleNum = $exMatch[1] ?? null;
 
-        // Direct exact match for Unit & Exercise
+        // 1a. Use indexed textbook_sections for exact Exercise, Example, or Unit lookup
+        if ($hasSectionsTable && ($exNum || $exampleNum || $unitNum)) {
+            $itemType = $exNum ? 'exercise' : ($exampleNum ? 'example' : 'unit');
+            $itemNum  = $exNum ?? ($exampleNum ?? $unitNum);
+
+            $secSql = "
+                SELECT ts.grade, ts.subject, ts.page_number, ts.end_page_number
+                FROM textbook_sections ts
+                WHERE ts.grade IN ({$gradePlaceholders})
+                  AND ts.item_type = ?
+                  AND (ts.item_number = ? OR ts.item_number LIKE ?)
+            ";
+            $secParams = [...$grades, $itemType, $itemNum, "{$itemNum}%"];
+
+            if (!empty($subjects)) {
+                $subConds = implode(' OR ', array_fill(0, count($subjects), 'ts.subject LIKE ?'));
+                $secSql .= " AND ({$subConds})";
+                foreach ($subjects as $s) { $secParams[] = "%{$s}%"; }
+            }
+
+            $secSql .= " ORDER BY ts.page_number ASC LIMIT 3";
+
+            try {
+                $stmt = $db->prepare($secSql);
+                $stmt->execute($secParams);
+                $secRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+                if (!empty($secRows)) {
+                    return $this->fetchPagesWithAdjacent($db, $secRows, 4);
+                }
+            } catch (\Exception $e) {
+                Log::warning('Indexed section search warning: ' . $e->getMessage());
+            }
+        }
+
+        // 1b. Multiple Examples request ("give me examples", "2 examples", etc.)
+        if ($hasSectionsTable && ($intent === 'give_example' || preg_match('/\bexamples?\b/i', $query))) {
+            $topicTerm = trim($resolvedTopic ?: preg_replace('/\b(give|me|some|two|three|many|more|examples?|of|for|about|please)\b/i', '', $query));
+            $ftsEx = $this->sanitizeFtsQuery($topicTerm ?: $query);
+            try {
+                // Find pages matching the topic that also contain indexed examples
+                $exSql = "
+                    SELECT DISTINCT tp.grade, tp.subject, tp.page_number, (tp.page_number + 1) as end_page_number
+                    FROM textbook_fts fts
+                    JOIN textbook_pages tp ON fts.rowid = tp.id
+                    JOIN textbook_sections ts ON ts.grade = tp.grade AND ts.subject = tp.subject AND ts.page_number = tp.page_number
+                    WHERE textbook_fts MATCH " . $db->quote($ftsEx) . "
+                      AND tp.grade IN ({$gradePlaceholders})
+                      AND ts.item_type = 'example'
+                ";
+                $exParams = [...$grades];
+                if (!empty($subjects)) {
+                    $subConds = implode(' OR ', array_fill(0, count($subjects), 'tp.subject LIKE ?'));
+                    $exSql .= " AND ({$subConds})";
+                    foreach ($subjects as $s) { $exParams[] = "%{$s}%"; }
+                }
+                $exSql .= " ORDER BY rank LIMIT 3";
+                $stmt = $db->prepare($exSql);
+                $stmt->execute($exParams);
+                $exRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+                if (count($exRows) >= 1) {
+                    return $this->fetchPagesWithAdjacent($db, $exRows, 5);
+                }
+            } catch (\Exception $e) {
+                Log::warning('Multi-example search warning: ' . $e->getMessage());
+            }
+        }
+
+        // 1c. Direct exact match fallback in textbook_pages
         if ($unitNum || $exNum) {
             $exactSql = "
                 SELECT tp.grade, tp.subject, tp.page_number, tp.chapter,
@@ -394,14 +465,14 @@ class TextbookAiController extends Controller
                 $exactParams[] = "%Exercise {$exNum}%";
             }
 
-            $exactSql .= " ORDER BY tp.page_number ASC LIMIT 5";
+            $exactSql .= " ORDER BY tp.page_number ASC LIMIT 3";
 
             try {
                 $stmt = $db->prepare($exactSql);
                 $stmt->execute($exactParams);
                 $exactResults = $stmt->fetchAll(\PDO::FETCH_ASSOC);
                 if (!empty($exactResults)) {
-                    return $exactResults;
+                    return $this->expandAdjacentPages($db, $exactResults, 4);
                 }
             } catch (\Exception $e) {
                 Log::warning('Exact unit/exercise search warning: ' . $e->getMessage());
@@ -414,7 +485,7 @@ class TextbookAiController extends Controller
         try {
             $sql = "
                 SELECT tp.grade, tp.subject, tp.page_number, tp.chapter,
-                       SUBSTR(tp.content, 1, 1000) as content_preview,
+                       SUBSTR(tp.content, 1, 2000) as content_preview,
                        tp.image_path
                 FROM textbook_fts fts
                 JOIN textbook_pages tp ON fts.rowid = tp.id
@@ -431,7 +502,7 @@ class TextbookAiController extends Controller
                 }
             }
 
-            $sql .= " ORDER BY rank LIMIT 5";
+            $sql .= " ORDER BY rank LIMIT 4";
 
             $stmt = $db->prepare($sql);
             $stmt->execute($params);
@@ -442,11 +513,85 @@ class TextbookAiController extends Controller
                 $results = $this->likeSearch($db, $query, $grades, $subjects);
             }
 
-            return $results;
+            return $this->expandAdjacentPages($db, $results, 5);
         } catch (\Exception $e) {
             Log::error('TextbookAI search error: ' . $e->getMessage());
-            return $this->likeSearch($db, $query, $grades, $subjects);
+            return $this->expandAdjacentPages($db, $this->likeSearch($db, $query, $grades, $subjects), 5);
         }
+    }
+
+    /**
+     * Fetch matched section pages plus their adjacent N+1 page so split exercises/examples are complete.
+     */
+    private function fetchPagesWithAdjacent(\PDO $db, array $sectionRows, int $maxTotal = 5): array
+    {
+        $collected = [];
+        $seen = [];
+
+        $stmt = $db->prepare("
+            SELECT grade, subject, page_number, chapter,
+                   SUBSTR(content, 1, 2500) as content_preview, image_path
+            FROM textbook_pages
+            WHERE grade = ? AND subject = ? AND page_number IN (?, ?)
+            ORDER BY page_number ASC
+        ");
+
+        foreach ($sectionRows as $sec) {
+            $p1 = (int) $sec['page_number'];
+            $p2 = (int) ($sec['end_page_number'] ?? ($p1 + 1));
+            $stmt->execute([$sec['grade'], $sec['subject'], $p1, $p2]);
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                $key = "{$row['grade']}|{$row['subject']}|{$row['page_number']}";
+                if (!isset($seen[$key])) {
+                    $seen[$key] = true;
+                    $collected[] = $row;
+                    if (count($collected) >= $maxTotal) {
+                        return $collected;
+                    }
+                }
+            }
+        }
+
+        return $collected;
+    }
+
+    /**
+     * Ensure the primary matched page also includes its adjacent next page (N+1) if available.
+     */
+    private function expandAdjacentPages(\PDO $db, array $pages, int $maxTotal = 5): array
+    {
+        if (empty($pages)) return [];
+
+        $collected = [];
+        $seen = [];
+        foreach ($pages as $p) {
+            $key = "{$p['grade']}|{$p['subject']}|{$p['page_number']}";
+            if (!isset($seen[$key])) {
+                $seen[$key] = true;
+                $collected[] = $p;
+            }
+        }
+
+        $first = $pages[0];
+        $nextPageNum = (int) $first['page_number'] + 1;
+        $nextKey = "{$first['grade']}|{$first['subject']}|{$nextPageNum}";
+
+        if (!isset($seen[$nextKey]) && count($collected) < $maxTotal) {
+            $stmt = $db->prepare("
+                SELECT grade, subject, page_number, chapter,
+                       SUBSTR(content, 1, 2000) as content_preview, image_path
+                FROM textbook_pages
+                WHERE grade = ? AND subject = ? AND page_number = ?
+                LIMIT 1
+            ");
+            $stmt->execute([$first['grade'], $first['subject'], $nextPageNum]);
+            $nextRow = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if ($nextRow) {
+                array_splice($collected, 1, 0, [$nextRow]);
+            }
+        }
+
+        return array_slice($collected, 0, $maxTotal);
     }
 
     private function handleGradePackExerciseRequest(string $question, array $grades, array $subjects, string $language): ?JsonResponse
@@ -520,19 +665,31 @@ class TextbookAiController extends Controller
         
         $markdownParts[] = "{$exampleHeader}\n{$exampleBody}\n";
 
-        // Detect target exercise page (Ex 1.1 -> Page 15, Ex 1.2 -> Page 17, Ex 1.3 -> Page 21, etc.)
+        // Detect target exercise page dynamically from textbook_sections index (with fallback)
         preg_match('/(?i)exercise\s*([\d\.]+)/', $question, $exMatch);
         $exSubNum = isset($exMatch[1]) ? $exMatch[1] : '1.1';
 
-        $targetPageNum = 15; // default for Ex 1.1
-        if (str_contains($exSubNum, '1.2') || str_contains($question, '1.2')) {
-            $targetPageNum = 17;
-        } elseif (str_contains($exSubNum, '1.3') || str_contains($question, '1.3')) {
-            $targetPageNum = 21;
-        } elseif (str_contains($exSubNum, '1.4') || str_contains($question, '1.4')) {
-            $targetPageNum = 24;
-        } elseif (str_contains($exSubNum, '1.5') || str_contains($question, '1.5')) {
-            $targetPageNum = 26;
+        $targetPageNum = 15;
+        $targetEndPageNum = 16;
+        $dbLookup = $this->openDb();
+        if ($dbLookup) {
+            try {
+                $secStmt = $dbLookup->prepare("
+                    SELECT page_number, end_page_number
+                    FROM textbook_sections
+                    WHERE grade = ? AND subject LIKE ? AND item_type = 'exercise'
+                      AND (item_number = ? OR item_number LIKE ?)
+                    ORDER BY page_number ASC LIMIT 1
+                ");
+                $secStmt->execute([$gradeNum, "%{$subjectKey}%", $exSubNum, "{$exSubNum}%"]);
+                $secFound = $secStmt->fetch(\PDO::FETCH_ASSOC);
+                if ($secFound) {
+                    $targetPageNum = (int) $secFound['page_number'];
+                    $targetEndPageNum = (int) ($secFound['end_page_number'] ?? ($targetPageNum + 1));
+                }
+            } catch (\Exception $e) {
+                Log::warning('Dynamic exercise page lookup warning: ' . $e->getMessage());
+            }
         }
 
         // Filter exercises matching requested exercise name if specific sub-exercise asked
@@ -552,9 +709,8 @@ class TextbookAiController extends Controller
             $sql = "SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 300) as content_preview, image_path 
                     FROM textbook_pages 
                     WHERE grade = {$gradeNum} AND subject LIKE ? 
-                      AND page_number >= 5 AND page_number <= 450
-                      AND (chapter LIKE ? OR content LIKE ?)
-                    ORDER BY CASE WHEN page_number = {$targetPageNum} THEN 0 ELSE page_number END ASC LIMIT 6";
+                      AND (page_number IN ({$targetPageNum}, {$targetEndPageNum}) OR (page_number >= 5 AND page_number <= 450 AND (chapter LIKE ? OR content LIKE ?)))
+                    ORDER BY CASE WHEN page_number = {$targetPageNum} THEN 0 WHEN page_number = {$targetEndPageNum} THEN 1 ELSE page_number END ASC LIMIT 6";
             try {
                 $stmt = $db->prepare($sql);
                 $stmt->execute(['%' . $subjectKey . '%', $unitSearchStr, $unitSearchStr]);
@@ -639,12 +795,12 @@ class TextbookAiController extends Controller
                 ]
             ];
         } else {
-            // Keep ONLY the single exact target page reference chip
+            // Keep both the target page (N) and its adjacent next page (N+1) so split exercises are complete
             $filteredPages = [];
             foreach ($pagesRef as $p) {
-                if ((int)$p['page_number'] === (int)$targetPageNum) {
+                $pNum = (int)$p['page_number'];
+                if ($pNum === (int)$targetPageNum || $pNum === (int)$targetEndPageNum) {
                     $filteredPages[] = $p;
-                    break;
                 }
             }
             if (empty($filteredPages)) {
@@ -656,9 +812,9 @@ class TextbookAiController extends Controller
         return response()->json([
             'success'           => true,
             'response'          => $fullMarkdown,
-            'provider'          => 'EduLink AI Grade Pack Tutor',
+            'provider'          => 'ፊደልሊንክ AI Grade Pack Tutor',
             'pages'             => $pagesRef,
-            'suggested_actions' => ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'],
+            'suggested_actions' => ['Explain more', 'Give 2 examples', 'Quiz me', 'Show textbook page'],
         ]);
     }
 
@@ -793,7 +949,7 @@ class TextbookAiController extends Controller
         $intentInstruction = match($intent) {
             'explain_more' => "The student wants a deeper, step-by-step detailed breakdown of '{$resolvedTopic}'. Provide clear numbered points explaining mechanisms, components, and key biological/scientific processes.",
             'why_question' => "The student is asking WHY: '{$question}'. Focus directly on explaining the scientific reason/cause using facts from the textbook sources.",
-            'give_example' => "The student asked for an EXAMPLE regarding '{$resolvedTopic}'. Give 1-2 clear, concrete examples from the textbook content.",
+            'give_example' => "The student asked for EXAMPLES regarding '{$resolvedTopic}'. Provide AT LEAST 2 distinct, concrete worked examples directly from the textbook pages above (e.g. Example 1 and Example 2), citing each page number clearly.",
             'create_quiz'  => "The student typed 'Quiz me'. Generate 3 practice quiz questions (MCQ + Short Answer) directly grounded in the textbook sources below, including an Answer Key with page citations.",
             'show_page'    => "The student asked to see the page. Direct them to the page number and summarize what is on that page.",
             default        => "Provide a direct short answer followed by a structured explanation with page citations.",
@@ -807,7 +963,7 @@ class TextbookAiController extends Controller
         };
 
         return <<<PROMPT
-You are EduLink AI — a powerful, expert study assistant for Ethiopian school students.
+You are ፊደልሊንክ AI (FidelLink AI) — a powerful, expert study assistant for Ethiopian school and college students.
 
 STUDENT PROFILE:
 - {$gradeStr} student

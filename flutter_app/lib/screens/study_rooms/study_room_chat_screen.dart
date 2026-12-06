@@ -119,7 +119,7 @@ class _StudyRoomChatScreenState extends State<StudyRoomChatScreen> {
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Type @edulink followed by your question to get an AI answer',
+                    'Type @fidel followed by your question to get an AI answer',
                     style: TextStyle(fontSize: 12, color: Color(0xFF7C3AED), fontWeight: FontWeight.w500),
                   ),
                 ),
@@ -138,7 +138,7 @@ class _StudyRoomChatScreenState extends State<StudyRoomChatScreen> {
                             const SizedBox(height: 12),
                             const Text('No messages yet', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                             const SizedBox(height: 4),
-                            Text('Start the discussion or ask @edulink a question!', style: TextStyle(color: Colors.grey.shade600)),
+                            Text('Start the discussion or ask @fidel a question!', style: TextStyle(color: Colors.grey.shade600)),
                           ],
                         ),
                       )
@@ -161,7 +161,7 @@ class _StudyRoomChatScreenState extends State<StudyRoomChatScreen> {
     final isMe = !isAI && senderId == myId;
     final user = msg['user'];
     final senderName = isAI
-        ? 'EduLink AI'
+        ? 'ፊደልሊንክ AI'
         : user is Map<String, dynamic>
             ? '${user['first_name'] ?? ''} ${user['last_name'] ?? ''}'.trim()
             : 'Student';
@@ -205,7 +205,7 @@ class _StudyRoomChatScreenState extends State<StudyRoomChatScreen> {
                   children: [
                     Row(
                       children: [
-                        const Text('🤖 EduLink AI', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF7C3AED), fontSize: 12)),
+                        const Text('🤖 ፊደልሊንክ AI', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF7C3AED), fontSize: 12)),
                         const Spacer(),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -290,7 +290,7 @@ class _StudyRoomChatScreenState extends State<StudyRoomChatScreen> {
               textInputAction: TextInputAction.send,
               onSubmitted: (_) => _sendMessage(),
               decoration: InputDecoration(
-                hintText: 'Message... or type @edulink to ask AI',
+                hintText: 'Message... or type @fidel to ask AI',
                 hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 13),
                 filled: true,
                 fillColor: const Color(0xFFF8FAFC),

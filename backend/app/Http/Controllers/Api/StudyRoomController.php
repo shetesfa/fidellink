@@ -143,15 +143,15 @@ class StudyRoomController extends Controller
         ]);
 
         $aiResponse = null;
-        if (str_contains(strtolower($request->body), '@edulink ')) {
-            $question = trim(str_ireplace('@edulink ', '', $request->body));
+        if (preg_match('/@(fidel|edulink)\b/i', $request->body)) {
+            $question = trim(preg_replace('/@(fidel|edulink)\b/i', '', $request->body));
             if ($question) {
                 $aiRouter = new AiRouterService();
-                $response = $aiRouter->ask($question);
+                $response = $aiRouter->ask($question, ['user_id' => $request->user()->id]);
                 
                 $aiResponse = StudyRoomMessage::create([
                     'study_room_id' => $room->id,
-                    'user_id' => $request->user()->id, // Using user_id, assuming there's no system user or it's allowed. If needed, we can make it nullable. But migration says cascadeOnDelete constrained. I'll use the user's ID but is_ai_response = true.
+                    'user_id' => $request->user()->id,
                     'body' => $response['response'] ?? 'Sorry, I could not generate a response.',
                     'is_ai_response' => true,
                 ]);

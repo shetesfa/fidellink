@@ -32,3 +32,8 @@ textbook_ai/data/page_images/
 text books/
 
 *.gguf
+
+textbook_ai/data/textbooks.db
+*.zip
+flutter_app/android/build/
+flutter_app/assets/models/

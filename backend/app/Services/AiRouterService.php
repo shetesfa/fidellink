@@ -36,7 +36,10 @@ class AiRouterService
 
         $messages = array_merge($context, [['role' => 'user', 'content' => $prompt]]);
 
-        // 1. Try local Ollama AI first (Offline AI server)
+        $skipOllama = $options['skip_ollama'] ?? !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN);
+
+        // 1. Try local Ollama AI only if explicitly enabled
+        if (!$skipOllama) {
         try {
             $ollamaUrl   = env('OLLAMA_URL', 'http://127.0.0.1:11434');
             $ollamaModel = env('OLLAMA_MODEL', 'qwen2.5:0.5b');
@@ -62,6 +65,7 @@ class AiRouterService
             }
         } catch (\Exception $e) {
             Log::info("AiRouterService: Local Ollama unavailable ({$e->getMessage()}), checking cloud providers...");
+        }
         }
 
         $providers = AiProvider::where('is_active', true)->orderBy('priority')->get();

@@ -70,7 +70,7 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
     // Welcome message
     _msgs.add(_Msg(
       isAi: true,
-      text: '👋 **Welcome to EduLink AI!**\n\n'
+      text: '👋 **Welcome to ፊደልሊንክ (FidelLink) AI!**\n\n'
           'I am your personal textbook tutor. I have read all your Ethiopian curriculum textbooks '
           '(Grades 1–12) deeply.\n\n'
           '**Select your grade(s) above**, then ask me anything:\n'
@@ -79,7 +79,7 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
           '• *"Explain photosynthesis"*\n'
           '• *"I don\'t understand quadratic equations"*\n\n'
           'I will **teach** you — not just give answers! 📚',
-      provider: 'EduLink AI',
+      provider: 'ፊደልሊንክ AI',
       pages: [],
     ));
   }
@@ -311,7 +311,7 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
       ),
       const SizedBox(width: 10),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('EduLink AI', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _text1)),
+        const Text('ፊደልሊንክ AI', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _text1)),
         Text(_textbookMode ? 'Textbook Mode — Your Books' : 'General AI Mode',
           style: const TextStyle(fontSize: 10, color: _text2)),
       ]),
@@ -778,7 +778,7 @@ class _MessageBubble extends StatelessWidget {
             spacing: 6, runSpacing: 6,
             children: [
               _ActionBtn(icon: Icons.search_rounded, label: 'Explain more', onTap: () => onActionTap!('Explain more.')),
-              _ActionBtn(icon: Icons.lightbulb_outline_rounded, label: 'Give example', onTap: () => onActionTap!('Give me an example.')),
+              _ActionBtn(icon: Icons.lightbulb_outline_rounded, label: 'Give 2 examples', onTap: () => onActionTap!('Give me 2 examples from the textbook.')),
               _ActionBtn(icon: Icons.quiz_outlined, label: 'Quiz me', onTap: () => onActionTap!('Quiz me.')),
               _ActionBtn(icon: Icons.menu_book_rounded, label: 'Show textbook page', onTap: () => onActionTap!('Show the page.')),
             ],
