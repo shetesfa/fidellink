@@ -85,20 +85,31 @@ class TextbookAiController extends Controller
             }
         }
 
-        // 3. Search the textbook database (including indexed sections & adjacent N+1 pages)
-        $pages = $this->searchTextbook($searchQuery, $grades, $subjects, $intent, $resolvedTopic);
+        // 3. Search the textbook database:
+        //    (a) Exact phrase in selected grades -> (b) Exact phrase across grades 1-12 -> (c) AND in selected grades -> (d) OR fallback
+        $pages = $this->searchTextbook($searchQuery, $grades, $subjects, $intent, $resolvedTopic, 'phrase');
+
+        if (empty($pages) && count($grades) < 12) {
+            $pages = $this->searchTextbook($searchQuery, range(1, 12), $subjects, $intent, $resolvedTopic, 'phrase');
+        }
+
+        if (empty($pages)) {
+            $pages = $this->searchTextbook($searchQuery, $grades, $subjects, $intent, $resolvedTopic, 'and');
+        }
+
+        // Broad OR fallback in selected grades
+        if (empty($pages)) {
+            $pages = $this->searchTextbook($searchQuery, $grades, $subjects, $intent, $resolvedTopic, 'or');
+        }
 
         // If no pages match the search query, fallback to searching just the resolved topic
         if (empty($pages) && !empty($resolvedTopic) && $searchQuery !== $resolvedTopic) {
-            $pages = $this->searchTextbook($resolvedTopic, $grades, $subjects, $intent, $resolvedTopic);
+            $pages = $this->searchTextbook($resolvedTopic, $grades, $subjects, $intent, $resolvedTopic, 'or');
         }
 
-        // Cross-grade fallback: if the selected grade doesn't have the book/topic (e.g. G9 Physics), search across all grades 1-12
+        // Cross-grade broad fallback
         if (empty($pages) && count($grades) < 12) {
-            $pages = $this->searchTextbook($searchQuery, range(1, 12), $subjects, $intent, $resolvedTopic);
-            if (empty($pages) && !empty($resolvedTopic)) {
-                $pages = $this->searchTextbook($resolvedTopic, range(1, 12), $subjects, $intent, $resolvedTopic);
-            }
+            $pages = $this->searchTextbook($searchQuery, range(1, 12), $subjects, $intent, $resolvedTopic, 'or');
         }
 
         if (empty($pages)) {
@@ -323,7 +334,7 @@ class TextbookAiController extends Controller
      * FTS5 treats chars like ?, ", *, (, ), ^, - as special operators.
      * We strip them and wrap each word in double-quotes for exact matching.
      */
-    private function sanitizeFtsQuery(string $query): string
+    private function sanitizeFtsQuery(string $query, string $mode = 'or'): string
     {
         // 1. Extract any English terms inside or outside parentheses (e.g. "Osmosis", "Diffusion")
         preg_match_all('/[a-zA-Z]{3,}/', $query, $latinMatches);
@@ -350,6 +361,24 @@ class TextbookAiController extends Controller
             'ሮም' => 'rom',
             'ዲሞክራሲ' => 'democracy',
             'ሕግ' => 'law',
+            'ውሃ' => 'water',
+            'ዑደት' => 'cycle',
+            'አየር' => 'air',
+            'ፀሐይ' => 'sun',
+            'ተክል' => 'plant',
+            'ተክሎች' => 'plants',
+            'ሙቀት' => 'heat',
+            'ጉልበት' => 'energy',
+            'መሬት' => 'earth',
+            'ደም' => 'blood',
+            'ልብ' => 'heart',
+            'ሳንባ' => 'lung',
+            'ቁስ' => 'matter',
+            'ብርሃን' => 'light',
+            'ድምፅ' => 'sound',
+            'ኤሌክትሪክ' => 'electricity',
+            'ማግኔት' => 'magnet',
+            'ፍጥነት' => 'speed',
         ];
 
         $mappedWords = [];
@@ -369,6 +398,12 @@ class TextbookAiController extends Controller
         $filteredWords = array_filter($allKeywords, fn($w) => !in_array(strtolower($w), $stopWords, true));
 
         if (!empty($filteredWords)) {
+            if ($mode === 'phrase' && count($filteredWords) > 1) {
+                return '"' . implode(' ', $filteredWords) . '"';
+            }
+            if ($mode === 'and' && count($filteredWords) > 1) {
+                return implode(' AND ', array_map(fn($w) => '"' . $w . '"', $filteredWords));
+            }
             return implode(' OR ', array_map(fn($w) => '"' . $w . '"', $filteredWords));
         }
 
@@ -378,7 +413,7 @@ class TextbookAiController extends Controller
         return '"' . str_replace('"', '', $clean) . '"';
     }
 
-    private function searchTextbook(string $query, array $grades, array $subjects, string $intent = 'new_topic', string $resolvedTopic = ''): array
+    private function searchTextbook(string $query, array $grades, array $subjects, string $intent = 'new_topic', string $resolvedTopic = '', string $searchMode = 'or'): array
     {
         $db = $this->openDb();
         if (!$db) return [];
@@ -504,45 +539,51 @@ class TextbookAiController extends Controller
             }
         }
 
-        // 2. Sanitize query for FTS5
-        $ftsQuery = $this->sanitizeFtsQuery($query);
+        // 2. Sanitize query for FTS5 according to searchMode ('phrase', 'and', or 'or')
+        $ftsQuery = $this->sanitizeFtsQuery($query, $searchMode);
+        $ftsModes = [$ftsQuery];
 
-        try {
-            $sql = "
-                SELECT tp.grade, tp.subject, tp.page_number, tp.chapter,
-                       SUBSTR(tp.content, 1, 2000) as content_preview,
-                       tp.image_path
-                FROM textbook_fts fts
-                JOIN textbook_pages tp ON fts.rowid = tp.id
-                WHERE textbook_fts MATCH " . $db->quote($ftsQuery) . "
-                  AND tp.grade IN ({$gradePlaceholders})
-            ";
-            $params = [...$grades];
+        foreach ($ftsModes as $ftsQuery) {
+            try {
+                $sql = "
+                    SELECT tp.grade, tp.subject, tp.page_number, tp.chapter,
+                           SUBSTR(tp.content, 1, 2000) as content_preview,
+                           tp.image_path
+                    FROM textbook_fts fts
+                    JOIN textbook_pages tp ON fts.rowid = tp.id
+                    WHERE textbook_fts MATCH " . $db->quote($ftsQuery) . "
+                      AND tp.grade IN ({$gradePlaceholders})
+                ";
+                $params = [...$grades];
 
-            if (!empty($subjects)) {
-                $subjectConditions = implode(' OR ', array_fill(0, count($subjects), 'tp.subject LIKE ?'));
-                $sql .= " AND ({$subjectConditions})";
-                foreach ($subjects as $s) {
-                    $params[] = "%{$s}%";
+                if (!empty($subjects)) {
+                    $subjectConditions = implode(' OR ', array_fill(0, count($subjects), 'tp.subject LIKE ?'));
+                    $sql .= " AND ({$subjectConditions})";
+                    foreach ($subjects as $s) {
+                        $params[] = "%{$s}%";
+                    }
                 }
+
+                $sql .= " ORDER BY CASE WHEN tp.page_number > 10 AND tp.content NOT LIKE '%Table of Contents%' THEN 0 ELSE 1 END ASC, rank LIMIT 4";
+
+                $stmt = $db->prepare($sql);
+                $stmt->execute($params);
+                $results = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+                if (!empty($results)) {
+                    return $this->expandAdjacentPages($db, $results, 5);
+                }
+            } catch (\Exception $e) {
+                Log::error('TextbookAI search error: ' . $e->getMessage());
             }
-
-            $sql .= " ORDER BY CASE WHEN tp.page_number > 10 AND tp.content NOT LIKE '%Table of Contents%' THEN 0 ELSE 1 END ASC, rank LIMIT 4";
-
-            $stmt = $db->prepare($sql);
-            $stmt->execute($params);
-            $results = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-
-            // Fallback to LIKE search if FTS returns nothing
-            if (empty($results)) {
-                $results = $this->likeSearch($db, $query, $grades, $subjects);
-            }
-
-            return $this->expandAdjacentPages($db, $results, 5);
-        } catch (\Exception $e) {
-            Log::error('TextbookAI search error: ' . $e->getMessage());
-            return $this->expandAdjacentPages($db, $this->likeSearch($db, $query, $grades, $subjects), 5);
         }
+
+        if ($searchMode !== 'or') {
+            return [];
+        }
+
+        // Fallback to LIKE search if FTS returns nothing
+        return $this->expandAdjacentPages($db, $this->likeSearch($db, $query, $grades, $subjects), 5);
     }
 
     /**

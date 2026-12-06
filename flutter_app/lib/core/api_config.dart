@@ -69,6 +69,9 @@ class ApiConfig {
     if (_customUrl != null && _customUrl!.isNotEmpty && !_customUrl!.contains('8010')) {
       return _customUrl!;
     }
+    if (kIsWeb && Uri.base.host.isNotEmpty) {
+      return '${Uri.base.scheme}://${Uri.base.host}:8000/api';
+    }
     final envUrl = _getEnv('API_BASE_URL')?.trim();
     if (envUrl != null && envUrl.isNotEmpty) {
       return envUrl.replaceFirst(RegExp(r'/$'), '');

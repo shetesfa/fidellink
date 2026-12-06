@@ -119,7 +119,7 @@ class AiRouterService
     {
         $key = config('services.gemini.api_key');
         $primary = $model ?: config('services.gemini.model', 'gemini-flash-lite-latest');
-        $candidates = array_values(array_unique([$primary, 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemma-4-26b-a4b-it']));
+        $candidates = array_values(array_unique(['gemini-flash-lite-latest', $primary]));
 
         $contents = [];
         foreach ($messages as $msg) {
@@ -132,7 +132,7 @@ class AiRouterService
         foreach ($candidates as $candidateModel) {
             $payload = [
                 'contents' => $contents,
-                'generationConfig' => ['temperature' => 0.4, 'maxOutputTokens' => 2048],
+                'generationConfig' => ['temperature' => 0.4, 'maxOutputTokens' => 1536],
             ];
             if (!str_starts_with($candidateModel, 'gemma-')) {
                 $payload['system_instruction'] = ['parts' => [['text' => $system]]];
@@ -143,7 +143,7 @@ class AiRouterService
             $response = Http::withHeaders([
                 'X-goog-api-key' => $key,
                 'Content-Type' => 'application/json',
-            ])->timeout(45)->post(
+            ])->timeout(12)->post(
                 "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent",
                 $payload
             );
@@ -269,14 +269,18 @@ class AiRouterService
 
     private function trackUsage(string $provider, ?int $userId): void
     {
-        $today = Carbon::now()->toDateString();
+        try {
+            $today = Carbon::now()->toDateString();
 
-        $usage = AiUsage::firstOrCreate(
-            ['provider' => $provider, 'date' => $today],
-            ['user_id' => $userId, 'request_count' => 0, 'tokens_used' => 0]
-        );
+            $usage = AiUsage::firstOrCreate(
+                ['provider' => $provider, 'date' => $today],
+                ['user_id' => $userId, 'request_count' => 0, 'tokens_used' => 0]
+            );
 
-        $usage->increment('request_count');
+            $usage->increment('request_count');
+        } catch (\Throwable $e) {
+            Log::warning('AI usage tracking skipped: ' . $e->getMessage());
+        }
     }
 
     private function isConfigured(string $provider): bool
