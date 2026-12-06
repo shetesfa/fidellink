@@ -495,7 +495,15 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
               child: Center(child: Text('No upcoming assignments 🎉', style: TextStyle(color: EduColors.textMuted, fontSize: 12))),
             )
           : Column(
-              children: upcoming.take(4).map((a) => _AssignmentRow(assignment: a)).toList(),
+              children: upcoming.take(4).map((a) {
+                final assignmentId = (a['id'] as num?)?.toInt();
+                return InkWell(
+                  onTap: assignmentId != null
+                      ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AssignmentDetailScreen(assignmentId: assignmentId)))
+                      : null,
+                  child: _AssignmentRow(assignment: a),
+                );
+              }).toList(),
             ),
     );
   }
@@ -895,6 +903,8 @@ class _AssignmentRow extends StatelessWidget {
               'Due ${_shortDate(due)}',
               style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: dueColor),
             ),
+          const SizedBox(width: 4),
+          const Icon(Icons.chevron_right, size: 16, color: EduColors.textMuted),
         ],
       ),
     );

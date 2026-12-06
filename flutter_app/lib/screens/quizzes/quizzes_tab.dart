@@ -392,6 +392,21 @@ class _TakeQuizScreenState extends State<TakeQuizScreen> {
                       decoration: const InputDecoration(hintText: 'Your answer', border: OutlineInputBorder()),
                       onChanged: (v) => _answers[qId] = v,
                     )
+                  else if (q['question_type'] == 'true_false')
+                    // True/False questions carry no options list (the create
+                    // screen sends only correct_answer 'True'/'False'), so
+                    // they fell through to the "Fill in the blank" text
+                    // field. Give them True / False radio buttons instead.
+                    ...['True', 'False'].map((option) => RadioListTile<String>(
+                          title: Text(option),
+                          value: option,
+                          groupValue: _answers[qId],
+                          onChanged: (v) {
+                            if (v != null) {
+                              setState(() => _answers[qId] = v);
+                            }
+                          },
+                        ))
                   else if (opts != null)
                     ...opts.map((option) => RadioListTile<String>(
                           title: Text(option),
