@@ -20,6 +20,22 @@ class _LabsListScreenState extends State<LabsListScreen>
 
   static final _labs = [
     const _LabCard(
+      id: 'chem_reaction_lab',
+      subject: 'Chemistry',
+      title: 'Interactive Chemistry Reaction & pH Lab',
+      subtitle: 'Titration · 5 Reactions · Live pH & Quiz',
+      description: 'Mix acids and bases with live pH & indicator colors, trigger 5 Ethiopian curriculum reactions, and test yourself.',
+      icon: '🧪',
+      gradient: [Color(0xFF06B6D4), Color(0xFF7C3AED)],
+      glowColor: Color(0xFF06B6D4),
+      assetPath: 'web_assets/chemistry/reaction_lab/viewer.html',
+      extraTabs: [
+        LabTab(label: 'Periodic Table', assetPath: 'web_assets/chemistry/periodic_table/index.html'),
+        LabTab(label: '3D Molecules', assetPath: 'web_assets/chemistry/molecules/viewer.html'),
+      ],
+      badge: 'Interactive Lab',
+    ),
+    const _LabCard(
       id: 'chem_periodic_table',
       subject: 'Chemistry',
       title: 'Periodic Table',

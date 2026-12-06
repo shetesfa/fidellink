@@ -118,7 +118,8 @@ class AiRouterService
     private function callGemini(array $messages, string $system, ?string $model): ?string
     {
         $key = config('services.gemini.api_key');
-        $model = $model ?: config('services.gemini.model', 'gemini-1.5-flash');
+        $primary = $model ?: config('services.gemini.model', 'gemini-flash-lite-latest');
+        $candidates = array_values(array_unique([$primary, 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemma-4-26b-a4b-it']));
 
         $contents = [];
         foreach ($messages as $msg) {
@@ -128,20 +129,37 @@ class AiRouterService
             ];
         }
 
-        $response = Http::withHeaders([
-            'X-goog-api-key' => $key,
-            'Content-Type' => 'application/json',
-        ])->timeout(30)->post(
-            "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent",
-            [
-                'system_instruction' => ['parts' => [['text' => $system]]],
+        foreach ($candidates as $candidateModel) {
+            $payload = [
                 'contents' => $contents,
-                'generationConfig' => ['temperature' => 0.7, 'maxOutputTokens' => 1024],
-            ]
-        );
+                'generationConfig' => ['temperature' => 0.4, 'maxOutputTokens' => 2048],
+            ];
+            if (!str_starts_with($candidateModel, 'gemma-')) {
+                $payload['system_instruction'] = ['parts' => [['text' => $system]]];
+            } else {
+                $payload['contents'][0]['parts'][0]['text'] = $system . "\n\n" . $payload['contents'][0]['parts'][0]['text'];
+            }
 
-        $data = $response->json();
-        return $data['candidates'][0]['content']['parts'][0]['text'] ?? null;
+            $response = Http::withHeaders([
+                'X-goog-api-key' => $key,
+                'Content-Type' => 'application/json',
+            ])->timeout(45)->post(
+                "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent",
+                $payload
+            );
+
+            if ($response->successful()) {
+                $data = $response->json();
+                $text = $data['candidates'][0]['content']['parts'][0]['text'] ?? null;
+                if (!empty($text)) {
+                    return $text;
+                }
+            } else {
+                Log::warning("Gemini API ({$candidateModel}) error ({$response->status()}): " . $response->body());
+            }
+        }
+
+        return null;
     }
 
     private function callGroq(array $messages, string $system, ?string $model): ?string

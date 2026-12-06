@@ -93,11 +93,34 @@ class TextbookAiController extends Controller
             $pages = $this->searchTextbook($resolvedTopic, $grades, $subjects, $intent, $resolvedTopic);
         }
 
+        // Cross-grade fallback: if the selected grade doesn't have the book/topic (e.g. G9 Physics), search across all grades 1-12
+        if (empty($pages) && count($grades) < 12) {
+            $pages = $this->searchTextbook($searchQuery, range(1, 12), $subjects, $intent, $resolvedTopic);
+            if (empty($pages) && !empty($resolvedTopic)) {
+                $pages = $this->searchTextbook($resolvedTopic, range(1, 12), $subjects, $intent, $resolvedTopic);
+            }
+        }
+
         if (empty($pages)) {
             return $this->fallbackResponse($question, $grades, $language);
         }
 
         $suggestedActions = ['Explain more', 'Give 2 examples', 'Quiz me', 'Show textbook page'];
+
+        // 3b. Check AI Response Cache first (0 tokens, works offline!)
+        $cacheKey = $this->buildCacheKey($question, $grades, $subjects, $language);
+        $cached = $this->getCachedResponse($cacheKey);
+        if ($cached !== null) {
+            return response()->json([
+                'success'           => true,
+                'response'          => $cached['response'],
+                'provider'          => ($cached['provider'] ?? 'ፊደልሊንክ AI') . ' (Cached)',
+                'pages'             => $this->formatPageRefs($pages),
+                'grades'            => $grades,
+                'intent'            => $intent,
+                'suggested_actions' => $suggestedActions,
+            ]);
+        }
 
         // 4. Build teaching prompt
         $prompt = $this->buildTeachingPrompt($question, $pages, $grades, $language, $intent, $resolvedTopic);
@@ -105,10 +128,12 @@ class TextbookAiController extends Controller
         // 5. Try Free Cloud AI Router FIRST (Gemini, Groq, Cohere, Mistral, HuggingFace)
         $routerResponse = $this->aiRouter->ask($prompt, ['language' => $language, 'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN)]);
         if ($routerResponse['success'] && !str_contains($routerResponse['provider'] ?? '', 'EduLink Educational AI')) {
+            $providerName = $routerResponse['provider'] ?? 'ፊደልሊንክ Cloud AI';
+            $this->saveCachedResponse($cacheKey, $routerResponse['response'], $providerName);
             return response()->json([
                 'success'           => true,
                 'response'          => $routerResponse['response'],
-                'provider'          => $routerResponse['provider'] ?? 'ፊደልሊንክ Cloud AI',
+                'provider'          => $providerName,
                 'pages'             => $this->formatPageRefs($pages),
                 'grades'            => $grades,
                 'intent'            => $intent,
@@ -502,7 +527,7 @@ class TextbookAiController extends Controller
                 }
             }
 
-            $sql .= " ORDER BY rank LIMIT 4";
+            $sql .= " ORDER BY CASE WHEN tp.page_number > 10 AND tp.content NOT LIKE '%Table of Contents%' THEN 0 ELSE 1 END ASC, rank LIMIT 4";
 
             $stmt = $db->prepare($sql);
             $stmt->execute($params);
@@ -840,7 +865,7 @@ class TextbookAiController extends Controller
         $conditions = implode(' AND ', array_map(fn($w) => "content LIKE ?", $words));
 
         $sql = "SELECT grade, subject, page_number, chapter,
-                       SUBSTR(content, 1, 800) as content_preview, image_path
+                       SUBSTR(content, 1, 1500) as content_preview, image_path
                 FROM textbook_pages
                 WHERE grade IN ({$gradePlaceholders})
                   AND ({$conditions})";
@@ -855,11 +880,73 @@ class TextbookAiController extends Controller
             }
         }
 
-        $sql .= " LIMIT 5";
+        $sql .= " ORDER BY CASE WHEN page_number > 10 AND content NOT LIKE '%Table of Contents%' THEN 0 ELSE 1 END ASC, page_number ASC LIMIT 4";
 
         $stmt = $db->prepare($sql);
         $stmt->execute($params);
-        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+        if (!empty($rows) || count($words) <= 1) {
+            return $rows;
+        }
+
+        // OR fallback if strict AND found nothing (e.g. "Newton laws of motion")
+        $orConditions = implode(' OR ', array_map(fn($w) => "content LIKE ?", $words));
+        $orSql = "SELECT grade, subject, page_number, chapter,
+                         SUBSTR(content, 1, 1500) as content_preview, image_path
+                  FROM textbook_pages
+                  WHERE grade IN ({$gradePlaceholders})
+                    AND ({$orConditions})";
+        $orParams = [...$grades, ...array_map(fn($w) => "%{$w}%", $words)];
+        if (!empty($subjects)) {
+            $subjectConds = implode(' OR ', array_fill(0, count($subjects), 'subject LIKE ?'));
+            $orSql .= " AND ({$subjectConds})";
+            foreach ($subjects as $s) {
+                $orParams[] = "%{$s}%";
+            }
+        }
+        $orSql .= " ORDER BY CASE WHEN page_number > 10 AND content NOT LIKE '%Table of Contents%' THEN 0 ELSE 1 END ASC, page_number ASC LIMIT 4";
+        $orStmt = $db->prepare($orSql);
+        $orStmt->execute($orParams);
+        return $orStmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    private function buildCacheKey(string $question, array $grades, array $subjects, string $language): string
+    {
+        $g = $grades;
+        sort($g);
+        $s = array_map('strtolower', $subjects);
+        sort($s);
+        $normQ = strtolower(trim(preg_replace('/\s+/', ' ', $question)));
+        return hash('sha256', implode('|', [$normQ, implode(',', $g), implode(',', $s), $language]));
+    }
+
+    private function getCachedResponse(string $cacheKey): ?array
+    {
+        $db = $this->openDb();
+        if (!$db) return null;
+        try {
+            $db->exec("CREATE TABLE IF NOT EXISTS ai_cache (cache_key TEXT PRIMARY KEY, response TEXT NOT NULL, provider TEXT, created_at TEXT DEFAULT (datetime('now')))");
+            $stmt = $db->prepare("SELECT response, provider FROM ai_cache WHERE cache_key = ? LIMIT 1");
+            $stmt->execute([$cacheKey]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            return $row ?: null;
+        } catch (\Exception $e) {
+            return null;
+        }
+    }
+
+    private function saveCachedResponse(string $cacheKey, string $response, string $provider): void
+    {
+        $db = $this->openDb();
+        if (!$db || trim($response) === '') return;
+        try {
+            $db->exec("CREATE TABLE IF NOT EXISTS ai_cache (cache_key TEXT PRIMARY KEY, response TEXT NOT NULL, provider TEXT, created_at TEXT DEFAULT (datetime('now')))");
+            $stmt = $db->prepare("INSERT OR REPLACE INTO ai_cache (cache_key, response, provider, created_at) VALUES (?, ?, ?, datetime('now'))");
+            $stmt->execute([$cacheKey, $response, $provider]);
+        } catch (\Exception $e) {
+            Log::warning('AI cache write warning: ' . $e->getMessage());
+        }
     }
 
     private function detectIntent(string $question): string
@@ -952,7 +1039,7 @@ class TextbookAiController extends Controller
             'give_example' => "The student asked for EXAMPLES regarding '{$resolvedTopic}'. Provide AT LEAST 2 distinct, concrete worked examples directly from the textbook pages above (e.g. Example 1 and Example 2), citing each page number clearly.",
             'create_quiz'  => "The student typed 'Quiz me'. Generate 3 practice quiz questions (MCQ + Short Answer) directly grounded in the textbook sources below, including an Answer Key with page citations.",
             'show_page'    => "The student asked to see the page. Direct them to the page number and summarize what is on that page.",
-            default        => "Provide a direct short answer followed by a structured explanation with page citations.",
+            default        => "Automatically detect the topic or exercise in the student's question. Provide a thorough, step-by-step explanation grounded in the textbook pages above, include any worked examples or exercise solutions found on those pages, and cite each page number clearly.",
         };
 
         $langInstruction = match($language) {
@@ -1047,7 +1134,7 @@ PROMPT;
         return response()->json([
             'success'           => true,
             'response'          => "I could not find enough information in your selected Grade {$gradeStr} textbook. Would you like a general explanation?",
-            'provider'          => 'EduLink AI',
+            'provider'          => 'ፊደልሊንክ AI',
             'pages'             => [],
             'grades'            => $grades,
             'suggested_actions' => ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'],
@@ -1076,7 +1163,7 @@ PROMPT;
             return response()->json([
                 'success'           => true,
                 'response'          => $quizBody,
-                'provider'          => 'EduLink AI Textbook Tutor',
+                'provider'          => 'ፊደልሊንክ AI Textbook Tutor',
                 'pages'             => $this->formatPageRefs($pages),
                 'suggested_actions' => ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'],
             ]);

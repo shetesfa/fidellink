@@ -74,6 +74,7 @@ flutter:
     - web_assets/chemistry/periodic_table/css/
     - web_assets/chemistry/molecules/viewer.html
     - web_assets/chemistry/molecules/3Dmol-min.js
+    - web_assets/chemistry/reaction_lab/viewer.html
     - web_assets/biology/human_body/viewer.html
     - web_assets/biology/human_body/three.min.js
     - web_assets/physics/simulations/viewer.html
