@@ -60,6 +60,15 @@ class TextbookAiController extends Controller
 
         $question = trim($request->input('question'));
         $grades   = $request->input('grades');    // e.g. [9]
+        // A grade named in the question ("grade 8", "8ኛ ክፍል") wins over
+        // the UI grade selection for every search path.
+        if (preg_match('/(?i)grade\s*(\d{1,2})/', $question, $gMatch)
+            || preg_match('/(\d{1,2})\s*(?:ኛ|th|st|nd|rd)?\s*(?:ክፍል|grade)/iu', $question, $gMatch)) {
+            $parsedGrade = (int) $gMatch[1];
+            if ($parsedGrade >= 1 && $parsedGrade <= 12) {
+                $grades = [$parsedGrade];
+            }
+        }
         $subjects = $request->input('subjects', []); // e.g. ['Biology']
         $language = $request->input('language', 'en');
         $history  = $request->input('history', []);
@@ -790,7 +799,12 @@ class TextbookAiController extends Controller
             }
         }
         if ($bodyMarkdown === null) {
-            return null; // let general textbook search answer honestly
+            // Exercise located but AI solving failed: show the real exercise
+            // page image(s) with an honest note instead of wrong answers.
+            $bodyMarkdown = $isAmharic
+                ? "የExercise {$exSubNum} ጥያቄዎች ከታች ባለው የመጽሐፉ ገጽ ስዕል ላይ ይገኛሉ። መልሶቹን አሁን ማዘጋጀት አልተቻለም — እባክህ እንደገና ጠይቅ።"
+                : "The Exercise {$exSubNum} questions are in the textbook page image below. I could not prepare the worked solutions right now — please ask again.";
+            $providerName = 'ፊደልሊንክ AI Textbook Tutor';
         }
 
         // 8. Crop each exercise page to the exercise block only.
@@ -950,7 +964,9 @@ class TextbookAiController extends Controller
             ? 'Write the explanations in Amharic (keep math symbols and numbers as they are).'
             : 'Write in clear simple English.';
         $prompt = "You are a Grade {$grade} {$subjectName} teacher. Below is raw text extracted from the Ethiopian Grade {$grade} {$subjectName} textbook pages containing Exercise {$exNum}.\n"
-            . "TASK: Find ONLY the questions that belong to Exercise {$exNum}. Ignore everything before the 'Exercise {$exNum}' heading, ignore Examples, Activities, and any other exercise. "
+            . "TASK: Find ONLY the questions that belong to Exercise {$exNum} and solve them. "
+            . "IMPORTANT: the 'Exercise {$exNum}' heading itself is often MISSING from extracted text (colored banner) — the numbered questions on these pages ARE the exercise questions even without a visible heading. "
+            . "Ignore lesson explanation text, Examples (with solutions), Activities, and questions belonging to a different exercise number. "
             . "The exercise may continue onto the next page.\n"
             . "Solve EACH question of Exercise {$exNum} completely and correctly. {$langInstruction}\n"
             . "Use exactly this markdown format for each question:\n"
@@ -959,7 +975,7 @@ class TextbookAiController extends Controller
             . "**🧮 Formula / Working**: `<working>`\n"
             . "**📝 Step-by-Step Explanation**:\n<short clear steps>\n---\n"
             . "Do not invent questions. Do not add questions from other exercises. "
-            . "If the questions of Exercise {$exNum} are NOT present in the text below, reply with exactly: NOT_FOUND\n\n"
+            . "Only if there are NO numbered exercise questions at all in the text below, reply with exactly: NOT_FOUND\n\n"
             . "TEXTBOOK TEXT:{$pageText}";
 
         try {
