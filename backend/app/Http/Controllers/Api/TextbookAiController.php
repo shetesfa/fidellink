@@ -827,6 +827,19 @@ class TextbookAiController extends Controller
             ? "ለ{$unitTitle} Exercise {$exSubNum} የተሟሉ የጥያቄ በጥያቄ መልሶች እና ደረጃ በደረጃ ስራዎች እዚህ ይገኛሉ፡\n"
             : "Here are the complete question-by-question worked solutions for {$unitTitle} Exercise {$exSubNum}:\n";
 
+        // Textbook is the source of truth: grade-pack exercises do not map
+        // 1:1 to textbook exercise numbers (Exercise 2.1 was answered with
+        // GCF/LCM questions from later pages). Solve the REAL questions
+        // from the textbook pages with Gemini; pack data is only a fallback.
+        $solvedFromTextbook = $this->solveExerciseFromTextbook(
+            $gradeNum, $subjectName, $subjectKey, $exSubNum,
+            $targetPageNum, $targetEndPageNum, $isAmharic, $language
+        );
+        $providerName = 'ፊደልሊንክ AI Grade Pack Tutor';
+        if ($solvedFromTextbook !== null) {
+            $markdownParts[] = $solvedFromTextbook;
+            $providerName = 'ፊደልሊንክ AI Textbook Tutor';
+        } else {
         foreach ($exercises as $idx => $ex) {
             $num = $idx + 1;
             $q = $isAmharic ? ($ex['question_amharic'] ?? $ex['question']) : $ex['question'];
@@ -851,6 +864,7 @@ class TextbookAiController extends Controller
             $markdownParts[] = implode("\n", array_filter([$qStr, $ansStr, $workStr, $stepStr, $citeStr]));
             $markdownParts[] = "---\n";
         }
+        } // end pack fallback
 
         $fullMarkdown = implode("\n", $markdownParts);
 
@@ -908,10 +922,88 @@ class TextbookAiController extends Controller
         return response()->json([
             'success'           => true,
             'response'          => $fullMarkdown,
-            'provider'          => 'ፊደልሊንክ AI Grade Pack Tutor',
+            'provider'          => $providerName,
             'pages'             => $pagesRef,
             'suggested_actions' => ['Explain more', 'Give 2 examples', 'Quiz me', 'Show textbook page'],
         ]);
+    }
+
+    /**
+     * Solve the REAL textbook exercise: extract Exercise $exNum questions
+     * from the textbook page text and solve them with the AI router.
+     * Returns markdown, or null when the exercise text/AI is unavailable
+     * (caller falls back to grade-pack exercises). Cached in ai_cache.
+     */
+    private function solveExerciseFromTextbook(
+        int $grade, string $subjectName, string $subjectKey, string $exNum,
+        int $targetPage, int $endPage, bool $isAmharic, string $language
+    ): ?string {
+        $cacheKey = 'exsolve:' . hash('sha256', "{$grade}|{$subjectKey}|{$exNum}|{$language}");
+        $cached = $this->getCachedResponse($cacheKey);
+        if ($cached && !empty($cached['response'])) {
+            return $cached['response'];
+        }
+
+        $db = $this->openDb();
+        if (!$db) return null;
+
+        try {
+            $stmt = $db->prepare(
+                "SELECT page_number, content FROM textbook_pages
+                 WHERE grade = ? AND subject LIKE ? AND page_number BETWEEN ? AND ?
+                 ORDER BY page_number ASC"
+            );
+            $stmt->execute([$grade, "%{$subjectKey}%", $targetPage, max($targetPage, $endPage)]);
+            $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        } catch (\Exception $e) {
+            Log::warning('Exercise textbook text lookup failed: ' . $e->getMessage());
+            return null;
+        }
+        if (empty($rows)) return null;
+
+        $pageText = '';
+        foreach ($rows as $row) {
+            $pageText .= "\n\n--- Textbook page {$row['page_number']} ---\n"
+                . mb_substr($row['content'] ?? '', 0, 6000);
+        }
+        if (mb_strlen(trim($pageText)) < 100) return null;
+
+        $langInstruction = $isAmharic
+            ? 'Write the explanations in Amharic (keep math symbols and numbers as they are).'
+            : 'Write in clear simple English.';
+        $prompt = "You are a Grade {$grade} {$subjectName} teacher. Below is raw text extracted from the Ethiopian Grade {$grade} {$subjectName} textbook pages containing Exercise {$exNum}.\n"
+            . "TASK: Find ONLY the questions that belong to Exercise {$exNum}. Ignore everything before the 'Exercise {$exNum}' heading, ignore Examples, Activities, and any other exercise. "
+            . "The exercise may continue onto the next page.\n"
+            . "Solve EACH question of Exercise {$exNum} completely and correctly. {$langInstruction}\n"
+            . "Use exactly this markdown format for each question:\n"
+            . "#### 🔹 Question N\n**<question text exactly as in the book>**\n"
+            . "**✅ Correct Answer**:\n<final answer>\n"
+            . "**🧮 Formula / Working**: `<working>`\n"
+            . "**📝 Step-by-Step Explanation**:\n<short clear steps>\n---\n"
+            . "Do not invent questions. Do not add questions from other exercises. "
+            . "If the questions of Exercise {$exNum} are NOT present in the text below, reply with exactly: NOT_FOUND\n\n"
+            . "TEXTBOOK TEXT:{$pageText}";
+
+        try {
+            $resp = $this->aiRouter->ask($prompt, [
+                'language'    => $language,
+                'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Exercise textbook solve failed: ' . $e->getMessage());
+            return null;
+        }
+
+        if (empty($resp['success']) || empty($resp['response'])) return null;
+        if (str_contains($resp['provider'] ?? '', 'EduLink Educational AI')) return null;
+        $answer = trim($resp['response']);
+        if (str_contains($answer, 'NOT_FOUND') || mb_strlen($answer) < 200) {
+            Log::warning("Exercise textbook solve rejected for ex={$exNum}: " . substr($answer, 0, 120));
+            return null;
+        }
+
+        $this->saveCachedResponse($cacheKey, $answer, $resp['provider'] ?? 'gemini-exercise-solve');
+        return $answer;
     }
 
     /**
