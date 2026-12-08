@@ -2,7 +2,7 @@ FROM php:8.2-apache
 
 # System deps for Laravel 12 + SQLite
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git unzip libzip-dev libpng-dev libonig-dev libxml2-dev libicu-dev \
+    git unzip curl libzip-dev libpng-dev libonig-dev libxml2-dev libicu-dev \
     sqlite3 libsqlite3-dev \
  && docker-php-ext-install pdo pdo_sqlite mbstring exif pcntl bcmath gd zip intl \
  && a2enmod rewrite \
@@ -14,6 +14,18 @@ WORKDIR /var/www/html
 
 # Build context is backend/ (Render Root Directory = backend)
 COPY . /var/www/html
+
+# Textbook AI database (17,075 pages, Grades 1-12) lives in the repo root
+# at textbook_ai/data/textbooks.db — outside this build context. Download
+# it into the image at the path TextbookAiController expects
+# (base_path('../textbook_ai/data/textbooks.db')). The page images
+# (1.75 GB) stay in GitHub; the API redirects image requests to the raw
+# files there. To refresh the DB after a repo update, redeploy with the
+# build cache cleared (or touch this file).
+RUN mkdir -p /var/www/textbook_ai/data \
+ && curl -fL -o /var/www/textbook_ai/data/textbooks.db \
+      https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/textbooks.db \
+ && chown -R www-data:www-data /var/www/textbook_ai
 
 RUN composer require symfony/brevo-mailer:^7.3 symfony/http-client:^7.3 --no-interaction --no-scripts \
  && composer install --no-dev --optimize-autoloader --no-interaction --no-scripts \

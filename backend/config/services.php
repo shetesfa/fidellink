@@ -29,7 +29,7 @@ return [
     // Added in a later stage (AI assistant) - listed now so .env is ready
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),
-        'model' => env('GEMINI_MODEL', 'gemini-1.5-flash'),
+        'model' => env('GEMINI_MODEL', 'gemini-3.8-flash'),
     ],
     'groq' => [
         'api_key' => env('GROQ_API_KEY'),
