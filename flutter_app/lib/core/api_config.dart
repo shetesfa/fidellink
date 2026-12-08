@@ -69,12 +69,25 @@ class ApiConfig {
     if (_customUrl != null && _customUrl!.isNotEmpty && !_customUrl!.contains('8010')) {
       return _customUrl!;
     }
-    if (kIsWeb && Uri.base.host.isNotEmpty) {
-      return '${Uri.base.scheme}://${Uri.base.host}:8000/api';
-    }
+    // The .env API_BASE_URL (production backend) must win on web too.
+    // The dynamic-host rule below previously ran first, so on GitHub
+    // Pages the app called https://shetesfa.github.io:8000/api and
+    // nothing loaded (dashboard, Google button, AI).
     final envUrl = _getEnv('API_BASE_URL')?.trim();
     if (envUrl != null && envUrl.isNotEmpty) {
       return envUrl.replaceFirst(RegExp(r'/$'), '');
+    }
+    if (kIsWeb && Uri.base.host.isNotEmpty) {
+      final host = Uri.base.host;
+      final isLocal = host == 'localhost' ||
+          host == '127.0.0.1' ||
+          host.startsWith('192.168.') ||
+          host.startsWith('10.');
+      if (isLocal) {
+        return '${Uri.base.scheme}://$host:8000/api';
+      }
+      // Hosted web app (GitHub Pages) with no .env: production backend.
+      return 'https://fidellink-api.onrender.com/api';
     }
     // Android emulator fallback
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
