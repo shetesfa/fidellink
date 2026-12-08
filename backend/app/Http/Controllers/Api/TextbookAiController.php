@@ -712,7 +712,9 @@ class TextbookAiController extends Controller
             'geography'   => ['geography', 'ጂኦግራፊ'],
             'civics'      => ['civics', 'citizenship', 'ዜግነት'],
             'economics'   => ['economics', 'ኢኮኖሚክስ'],
-            'information_technology' => ['information technology', 'ict', 'it'],
+            'information technology' => ['information technology', 'ict'],
+            'general science' => ['general science', 'አጠቃላይ ሳይንስ'],
+            'social studies' => ['social studies', 'ማህበራዊ'], 
         ];
         $lowerQ = mb_strtolower($question);
         foreach ($subjectMap as $key => $aliases) {
@@ -724,7 +726,7 @@ class TextbookAiController extends Controller
             }
         }
         if ($subjectKey === null && !empty($subjects[0])) {
-            $subjectKey = strtolower(str_replace(' ', '_', $subjects[0]));
+            $subjectKey = strtolower($subjects[0]);
         }
         $subjectKey = $subjectKey ?? 'mathematics';
         $subjectName = ucwords(str_replace('_', ' ', $subjectKey));
@@ -789,15 +791,9 @@ class TextbookAiController extends Controller
         $providerName = 'ፊደልሊንክ AI Textbook Tutor';
         $bodyMarkdown = $solved;
 
-        // 7. Fallback: grade-pack exercises — only real content, never the
-        //    template filler ("Verified step-by-step academic answer...").
-        if ($bodyMarkdown === null) {
-            $packBody = $this->gradePackExerciseMarkdown($gradeNum, $subjectKey, $unitNum, $exSubNum, $isAmharic);
-            if ($packBody !== null) {
-                $bodyMarkdown = $packBody;
-                $providerName = 'ፊደልሊንክ AI Grade Pack Tutor';
-            }
-        }
+        // 7. NO grade-pack fallback: pack items do not map to textbook
+        //    exercise numbers and produced wrong-question answers
+        //    (Exercise 2.1 answered with GCF/LCM). Honest fallback below.
         if ($bodyMarkdown === null) {
             // Exercise located but AI solving failed: show the real exercise
             // page image(s) with an honest note instead of wrong answers.
@@ -1071,6 +1067,7 @@ class TextbookAiController extends Controller
         } else {
         $prompt = "Locate the exercise block 'Exercise {$exNum}' on this textbook page image. "
             . "Its heading is often a colored box or banner with the text 'Exercise {$exNum}', followed by numbered questions. "
+            . "The heading may also be absent and the numbered exercise questions may start directly, sometimes at the very top of the page. "
             . "Return the bounding box of the WHOLE exercise block: from the top of the heading to the end of the LAST question, "
             . "stopping before the next lesson/section heading. "
             . "If the page top continues exercise questions from the previous page (no heading), the box starts at the very top (ymin = 0) "
