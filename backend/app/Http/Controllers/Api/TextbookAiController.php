@@ -902,7 +902,7 @@ class TextbookAiController extends Controller
         // continue onto the end page, drop that page ref.
         $croppedPages = [];
         foreach ($pagesRef as $p) {
-            $crop = $this->locateExerciseCrop($gradeNum, $subjectName, $exSubNum, (int) $p['page_number']);
+            $crop = $this->locateExerciseCrop($gradeNum, $subjectName, $exSubNum, (int) $p['page_number'], (int) $p['page_number'] > (int) $targetPageNum);
             if ($crop !== null) {
                 if (empty($crop['found'])) {
                     if ((int) $p['page_number'] !== (int) $targetPageNum) {
@@ -1013,9 +1013,9 @@ class TextbookAiController extends Controller
      * determined (app then shows the full page). Results are cached in
      * ai_cache so each exercise page is located only once.
      */
-    private function locateExerciseCrop(int $grade, string $subject, string $exNum, int $page): ?array
+    private function locateExerciseCrop(int $grade, string $subject, string $exNum, int $page, bool $isContinuation = false): ?array
     {
-        $cacheKey = 'crop:' . hash('sha256', "{$grade}|{$subject}|{$exNum}|{$page}");
+        $cacheKey = 'crop2:' . hash('sha256', "{$grade}|{$subject}|{$exNum}|{$page}|" . ($isContinuation ? 'cont' : 'start'));
         $cached = $this->getCachedResponse($cacheKey);
         if ($cached && !empty($cached['response'])) {
             $decoded = json_decode($cached['response'], true);
@@ -1064,6 +1064,17 @@ class TextbookAiController extends Controller
         }
         if (!$imageBytes) return null;
 
+        if ($isContinuation) {
+            // Exercise started on the previous page and continues here:
+            // no heading on this page, numbered questions at the top.
+            $prompt = "This textbook page CONTINUES 'Exercise {$exNum}' from the previous page. "
+                . "There is NO exercise heading on this page. The numbered questions at the TOP of the page belong to Exercise {$exNum}. "
+                . "Return the bounding box of those continuation questions only: from the first question at the top "
+                . "to the end of the last exercise question, stopping before the next section heading, Activity, Example, or Theorem. "
+                . "Only reply found = false if the top of the page clearly starts a new section with no exercise questions. "
+                . "Coordinates use the 0-1000 scale: box_2d = [ymin, xmin, ymax, xmax]. "
+                . "Reply with ONLY this JSON, no other text: {\"found\": true, \"box_2d\": [80, 0, 380, 1000]}";
+        } else {
         $prompt = "Locate the exercise block 'Exercise {$exNum}' on this textbook page image. "
             . "Its heading is often a colored box or banner with the text 'Exercise {$exNum}', followed by numbered questions. "
             . "Return the bounding box of the WHOLE exercise block: from the top of the heading to the end of the LAST question, "
@@ -1073,6 +1084,7 @@ class TextbookAiController extends Controller
             . "If this page contains no part of Exercise {$exNum}, reply found = false. "
             . "Coordinates use the 0-1000 scale: box_2d = [ymin, xmin, ymax, xmax]. "
             . "Reply with ONLY this JSON, no other text: {\"found\": true, \"box_2d\": [100, 0, 420, 1000]}";
+        }
 
         try {
             // Same model candidates as AiRouterService::callGemini — the
