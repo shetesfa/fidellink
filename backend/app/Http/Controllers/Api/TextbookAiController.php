@@ -971,7 +971,8 @@ class TextbookAiController extends Controller
         if (!$imageBytes) return null;
 
         $prompt = "You are locating an exercise block on a textbook page image. "
-            . "The exercise is 'Exercise {$exNum}'. Find where this exercise's heading and questions are on this page. "
+            . "The exercise is 'Exercise {$exNum}'. Its heading is often a colored box or banner with the text 'Exercise {$exNum}', "
+            . "followed by numbered questions. Find where this exercise's heading and questions are on this page. "
             . "Cases: (a) The exercise heading is visible on this page: top = vertical fraction of the page height "
             . "(0 = very top, 1 = very bottom) where the heading starts; bottom = fraction where the exercise questions end, "
             . "before the next lesson/section heading, or 1.0 if the questions continue beyond this page. "
@@ -1003,7 +1004,7 @@ class TextbookAiController extends Controller
                                 ]],
                             ],
                         ]],
-                        'generationConfig' => ['temperature' => 0, 'maxOutputTokens' => 200],
+                        'generationConfig' => ['temperature' => 0, 'maxOutputTokens' => 200, 'responseMimeType' => 'application/json'],
                     ]
                 );
                 if ($response->successful()) break;
@@ -1014,8 +1015,13 @@ class TextbookAiController extends Controller
             }
             $rawText = $response->json('candidates.0.content.parts.0.text') ?? '';
             $rawText = trim(str_replace(['```json', '```'], '', $rawText));
+            // Extract the first JSON object even if the model added prose.
+            if (preg_match('/\{.*\}/s', $rawText, $jsonMatch)) {
+                $rawText = $jsonMatch[0];
+            }
             $decoded = json_decode($rawText, true);
             if (!is_array($decoded) || !array_key_exists('found', $decoded)) {
+                Log::warning('Exercise crop vision unparseable reply: ' . substr($rawText, 0, 200));
                 return null;
             }
             if (empty($decoded['found'])) {
@@ -1029,7 +1035,14 @@ class TextbookAiController extends Controller
                 if ($bottom - $top < 0.05) return null;
                 $result = ['found' => true, 'top' => round($top, 3), 'bottom' => round($bottom, 3)];
             }
-            $this->saveCachedResponse($cacheKey, json_encode($result), 'gemini-vision-crop');
+            Log::info("Exercise crop located: grade={$grade} subject={$subject} ex={$exNum} page={$page} found="
+                . (!empty($result['found']) ? 'yes' : 'no')
+                . ' top=' . ($result['top'] ?? '-') . ' bottom=' . ($result['bottom'] ?? '-'));
+            // Cache only positive locations; a wrong "not found" must not
+            // stick — retry on the next ask.
+            if (!empty($result['found'])) {
+                $this->saveCachedResponse($cacheKey, json_encode($result), 'gemini-vision-crop');
+            }
             return $result;
         } catch (\Throwable $e) {
             Log::warning('Exercise crop locate failed: ' . $e->getMessage());
