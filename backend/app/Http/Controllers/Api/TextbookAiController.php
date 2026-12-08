@@ -203,7 +203,7 @@ class TextbookAiController extends Controller
                 'success'           => true,
                 'response'          => $cached['response'],
                 'provider'          => ($cached['provider'] ?? 'ፊደልሊንክ AI') . ' (Cached)',
-                'pages'             => $this->formatPageRefs($pages),
+                'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages),
                 'grades'            => $grades,
                 'intent'            => $intent,
                 'suggested_actions' => $suggestedActions,
@@ -912,83 +912,6 @@ class TextbookAiController extends Controller
         ]);
     }
 
-    /**
-     * Grade-pack exercise markdown fallback. Returns null when no pack
-     * exists for the grade/subject/unit or the pack content is template
-     * filler (which must never be shown to students as an answer).
-     */
-    private function gradePackExerciseMarkdown(int $gradeNum, string $subjectKey, int $unitNum, string $exSubNum, bool $isAmharic): ?string
-    {
-        $packsDir = storage_path('app/grade_packs');
-        if (!File::exists($packsDir)) return null;
-
-        $unitFolder = sprintf('unit_%02d', $unitNum);
-        $gradePrefix = 'g' . $gradeNum . '_pack_';
-        $exFile = null;
-        foreach (File::directories($packsDir) as $packDir) {
-            if (!str_starts_with(basename($packDir), $gradePrefix)) continue;
-            foreach (File::allFiles($packDir) as $f) {
-                $path = str_replace(['\\', '/'], '/', $f->getRealPath());
-                if (str_contains(strtolower($path), '/' . $subjectKey . '/')
-                    && str_contains(strtolower($path), '/' . $unitFolder . '/')
-                    && str_ends_with(strtolower($path), '/exercises.json')) {
-                    $exFile = $f->getRealPath();
-                    break 2;
-                }
-            }
-        }
-        if (!$exFile) return null;
-
-        $data = json_decode(File::get($exFile), true);
-        $exercises = $data['exercises'] ?? [];
-        if (empty($exercises)) return null;
-
-        $filtered = array_values(array_filter($exercises, function ($item) use ($exSubNum) {
-            return str_contains($item['exercise_name'] ?? '', $exSubNum)
-                || str_contains($item['exercise_id'] ?? '', "ex{$exSubNum}");
-        }));
-        if (!empty($filtered)) $exercises = $filtered;
-
-        // Drop template-filler items; if nothing real remains, no fallback.
-        $fillerMarkers = [
-            'Verified step-by-step academic answer',
-            'Analyze and solve the textbook problem',
-            'Governing formula/working from',
-            'Identify given parameters',
-        ];
-        $exercises = array_values(array_filter($exercises, function ($item) use ($fillerMarkers) {
-            $blob = ($item['question'] ?? '') . ' ' . ($item['correct_answer'] ?? '')
-                . ' ' . ($item['step_by_step_explanation'] ?? '');
-            foreach ($fillerMarkers as $marker) {
-                if (str_contains($blob, $marker)) return false;
-            }
-            return true;
-        }));
-        if (empty($exercises)) return null;
-
-        $parts = [];
-        foreach ($exercises as $idx => $ex) {
-            $num = $idx + 1;
-            $q = $this->formatQuestionStatement($isAmharic ? ($ex['question_amharic'] ?? $ex['question']) : $ex['question']);
-            $ans = $this->formatQuestionStatement($isAmharic ? ($ex['correct_answer_amharic'] ?? $ex['correct_answer']) : $ex['correct_answer']);
-            $step = $isAmharic ? ($ex['step_by_step_explanation_amharic'] ?? $ex['step_by_step_explanation']) : $ex['step_by_step_explanation'];
-            $work = $isAmharic ? ($ex['formula_or_working_amharic'] ?? $ex['formula_or_working']) : $ex['formula_or_working'];
-            $qStr = "#### 🔹 Question {$num}\n**{$q}**\n";
-            $ansStr = "**✅ Correct Answer**:\n{$ans}\n";
-            $workStr = !empty($work) ? "**🧮 Formula / Working**: `{$work}`\n" : "";
-            $stepStr = "**📝 Step-by-Step Explanation**:\n{$step}";
-            $parts[] = implode("\n", array_filter([$qStr, $ansStr, $workStr, $stepStr]));
-            $parts[] = "---\n";
-        }
-        return implode("\n", $parts);
-    }
-
-    /**
-     * Solve the REAL textbook exercise: extract Exercise $exNum questions
-     * from the textbook page text and solve them with the AI router.
-     * Returns markdown, or null when the exercise text/AI is unavailable
-     * (caller falls back to grade-pack exercises). Cached in ai_cache.
-     */
     private function solveExerciseFromTextbook(
         int $grade, string $subjectName, string $subjectKey, string $exNum,
         int $targetPage, int $endPage, bool $isAmharic, string $language
@@ -1570,84 +1493,27 @@ PROMPT;
             return $this->fallbackResponse($question, [9], $language);
         }
 
-        $first = $pages[0];
-        $subject = $first['subject'];
-        $grade   = $first['grade'];
-        $pageNo  = $first['page_number'];
-        $chapter = $first['chapter'] ?? 'General Section';
-
-        $isAmharic = ($language === 'am' || preg_match('/[\x{1200}-\x{137F}]/u', $question));
-
-        $allCitations = array_map(fn($p) => "Grade {$p['grade']} {$p['subject']}, page {$p['page_number']}", $pages);
-        $citationsStr = "- " . implode("\n- ", array_unique($allCitations));
-
+        // Quiz: AI-generated from the pages, no book image needed.
         if ($intent === 'create_quiz') {
-            $quizBody = $this->generateQuizFromPages($pages, $resolvedTopic ?: 'this topic');
             return response()->json([
                 'success'           => true,
-                'response'          => $quizBody,
+                'response'          => $this->generateQuizFromPages($pages, $resolvedTopic ?: 'this topic'),
                 'provider'          => 'ፊደልሊንክ AI Textbook Tutor',
-                'pages'             => $this->formatPageRefs($pages),
+                'pages'             => [],
                 'suggested_actions' => ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'],
             ]);
         }
 
-        $rawText = trim(preg_replace('/\s+/', ' ', $first['content_preview'] ?? ''));
-        $sentences = array_values(array_filter(explode('. ', $rawText), fn($s) => mb_strlen(trim($s)) > 15));
-        $firstSentence = !empty($sentences[0]) ? trim($sentences[0], ' .') . '.' : "Here is the key content from Grade {$grade} {$subject} (Page {$pageNo}).";
-        $topicTitle = !empty($resolvedTopic) ? ucwords($resolvedTopic) : "Topic Overview";
-
-        if ($isAmharic) {
-            $shortAnswerHeader = "### አጭር መልስ (Short Answer)";
-            $explanationHeader = "### ማብራሪያ (Explanation)";
-            $referencesHeader  = "### የመጽሐፍ ምንጮች (Textbook References)";
-
-            $shortAnswer = "በ {$grade}ኛ ክፍል {$subject} መጽሐፍ ገጽ {$pageNo} መሠረት፡\n> {$firstSentence}";
-            $explanation = "1. **መሠረታዊ ሐሳብ**፡ {$firstSentence}\n2. **ሳይንሳዊ ማብራሪያ**፡ በ{$grade}ኛ ክፍል {$subject} መጽሐፍ ገጽ {$pageNo} የተሸፈነውን መሠረታዊ ሕግ ይገመግሙ።\n3. **ማጠቃለያ**፡ የተሟላውን ማብራሪያ በገጽ {$pageNo} ላይ ይመልከቱ።";
-        } else {
-            $shortAnswerHeader = "### Short Answer";
-            $explanationHeader = "### Explanation";
-            $referencesHeader  = "### Textbook References";
-
-            if ($intent === 'give_example') {
-                $shortAnswer = "Here is a concrete textbook example of **{$topicTitle}** from your Grade {$grade} {$subject} textbook (Page {$pageNo} — {$chapter}):";
-                $explanation = "1. **Textbook Context**: " . ($sentences[0] ?? $firstSentence) . "\n2. **Worked Example / Detail**: " . ($sentences[1] ?? "Review the principles covered on page {$pageNo} in your Grade {$grade} {$subject} textbook.") . "\n3. **Key Takeaway**: Apply the core formulas and definitions from this chapter to solve related exercise problems.";
-            } elseif ($intent === 'why_question') {
-                $shortAnswer = "Based on Grade {$grade} {$subject} (Page {$pageNo} — {$chapter}): {$firstSentence}";
-                $explanation = "1. **Core Cause / Reason**: " . ($sentences[0] ?? $firstSentence) . "\n2. **Scientific Explanation**: " . ($sentences[1] ?? "Review the key relationships explained in Chapter {$chapter}.") . "\n3. **Summary**: Refer to page {$pageNo} for the complete step-by-step reasoning.";
-            } elseif ($intent === 'explain_more') {
-                $shortAnswer = "Here is a deeper breakdown of **{$topicTitle}** from Grade {$grade} {$subject} (Page {$pageNo} — {$chapter}):";
-                $explanationParts = [];
-                foreach (array_slice($sentences, 0, 4) as $idx => $s) {
-                    $num = $idx + 1;
-                    $explanationParts[] = "{$num}. **Point {$num}**: " . trim($s, ' .') . '.';
-                }
-                $explanation = !empty($explanationParts) ? implode("\n", $explanationParts) : "1. **Overview**: {$firstSentence}";
-            } else {
-                $shortAnswer = "According to your Grade {$grade} {$subject} textbook (Page {$pageNo} — {$chapter}):\n> {$firstSentence}";
-                $explanationParts = [];
-                foreach (array_slice($sentences, 1, 3) as $idx => $s) {
-                    $num = $idx + 1;
-                    $explanationParts[] = "{$num}. **Step {$num}**: " . trim($s, ' .') . '.';
-                }
-                if (empty($explanationParts)) {
-                    $explanationParts[] = "1. **Core Concept**: {$firstSentence}";
-                    $explanationParts[] = "2. **Study Tip**: Review the full text on page {$pageNo} of your Grade {$grade} {$subject} textbook.";
-                }
-                $explanation = implode("\n", $explanationParts);
-            }
-        }
-
-        $responseMarkdown = implode("\n\n", [
-            "{$shortAnswerHeader}\n{$shortAnswer}",
-            "{$explanationHeader}\n{$explanation}",
-            "{$referencesHeader}\n{$citationsStr}",
-        ]);
-
+        // No ready-made answers (Tesfa's rule): AI could not answer, so
+        // say so honestly and show the textbook pages found.
+        $first = $pages[0];
+        $msg = $language === 'am'
+            ? "ይቅርታ፣ AI አሁን መልስ ማዘጋጀት አልቻለም። ከ{$first['grade']}ኛ ክፍል {$first['subject']} መጽሐፍ የተገኙትን ገጾች ከታች አሳይቻለሁ — እባክህ እንደገና ጠይቅ።"
+            : "Sorry, the AI could not prepare an answer right now. I found the Grade {$first['grade']} {$first['subject']} textbook pages below — please ask again in a moment.";
         return response()->json([
             'success'           => true,
-            'response'          => $responseMarkdown,
-            'provider'          => 'EduLink AI Textbook Tutor',
+            'response'          => $msg,
+            'provider'          => 'ፊደልሊንክ AI',
             'pages'             => $this->formatPageRefs($pages),
             'suggested_actions' => ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'],
         ]);

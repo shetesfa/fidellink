@@ -99,19 +99,12 @@ class AiRouterService
             }
         }
 
-        // Smart educational fallback so AI assistant ALWAYS responds in user language
-        if ($language === 'am' || preg_match('/[\x{1200}-\x{137F}]/u', $prompt)) {
-            return [
-                'success' => true,
-                'response' => "ሰላም! እኔ የEduLink ትምህርታዊ AI ረዳት ነኝ። የጠየቁት ጥያቄ፦ '{$prompt}'። በትምህርትዎ፣ በፈተና ዝግጅትዎ እና በክፍል ስራዎችዎ ላይ ለማገዝ ዝግጁ ነኝ። እባክዎን ሌላ የሚፈልጉትን ጥያቄ ይጠይቁኝ!",
-                'provider' => 'EduLink Educational AI (Amharic)',
-            ];
-        }
-
+        // No ready-made answers (Tesfa's rule): if every AI provider
+        // failed, report failure honestly so callers can say so.
         return [
-            'success' => true,
-            'response' => "Welcome to EduLink AI Study Assistant! I received your query: '{$prompt}'. I am ready to help you summarize lessons, generate practice quizzes, and explain complex subjects for your classes. What would you like to explore next?",
-            'provider' => 'EduLink Educational AI',
+            'success' => false,
+            'response' => '',
+            'provider' => 'none',
         ];
     }
 
