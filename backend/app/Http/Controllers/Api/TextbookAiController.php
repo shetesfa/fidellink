@@ -981,28 +981,35 @@ class TextbookAiController extends Controller
             . "Reply with ONLY this JSON, no other text: {\"found\": true, \"top\": 0.10, \"bottom\": 0.42}";
 
         try {
-            $model = config('services.gemini.model', 'gemini-3.8-flash');
-            $response = Http::withHeaders([
-                'X-goog-api-key' => $apiKey,
-                'Content-Type'   => 'application/json',
-            ])->timeout(30)->post(
-                "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent",
-                [
-                    'contents' => [[
-                        'role'  => 'user',
-                        'parts' => [
-                            ['text' => $prompt],
-                            ['inline_data' => [
-                                'mime_type' => 'image/jpeg',
-                                'data'      => base64_encode($imageBytes),
-                            ]],
-                        ],
-                    ]],
-                    'generationConfig' => ['temperature' => 0, 'maxOutputTokens' => 200],
-                ]
-            );
-            if (!$response->successful()) {
-                Log::warning('Exercise crop vision call failed: HTTP ' . $response->status());
+            // Same model candidates as AiRouterService::callGemini — the
+            // configured model name alone may not resolve.
+            $primary = config('services.gemini.model', 'gemini-3.8-flash');
+            $candidates = array_values(array_unique(['gemini-flash-lite-latest', $primary]));
+            $response = null;
+            foreach ($candidates as $model) {
+                $response = Http::withHeaders([
+                    'X-goog-api-key' => $apiKey,
+                    'Content-Type'   => 'application/json',
+                ])->timeout(30)->post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent",
+                    [
+                        'contents' => [[
+                            'role'  => 'user',
+                            'parts' => [
+                                ['text' => $prompt],
+                                ['inline_data' => [
+                                    'mime_type' => 'image/jpeg',
+                                    'data'      => base64_encode($imageBytes),
+                                ]],
+                            ],
+                        ]],
+                        'generationConfig' => ['temperature' => 0, 'maxOutputTokens' => 200],
+                    ]
+                );
+                if ($response->successful()) break;
+                Log::warning("Exercise crop vision call failed ({$model}): HTTP " . $response->status());
+            }
+            if (!$response || !$response->successful()) {
                 return null;
             }
             $rawText = $response->json('candidates.0.content.parts.0.text') ?? '';
