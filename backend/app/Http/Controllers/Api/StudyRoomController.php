@@ -152,7 +152,7 @@ class StudyRoomController extends Controller
                 $aiResponse = StudyRoomMessage::create([
                     'study_room_id' => $room->id,
                     'user_id' => $request->user()->id,
-                    'body' => $response['response'] ?? 'Sorry, I could not generate a response.',
+                    'body' => (!empty($response['success']) && !empty($response['response'])) ? $response['response'] : 'ይቅርታ፣ AI አሁን መልስ መስጠት አልቻለም። እባክህ እንደገና ሞክር።',
                     'is_ai_response' => true,
                 ]);
             }
