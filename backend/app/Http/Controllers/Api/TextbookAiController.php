@@ -202,6 +202,7 @@ class TextbookAiController extends Controller
         $padPage = str_pad($page, 4, '0', STR_PAD_LEFT);
         $subjectDir = str_replace([' ', '&'], ['_', 'and'], $subject);
         $resolvedPath = null;
+        $dbImagePath = null;
 
         // 1. Check SQLite database for stored image_path
         $db = $this->openDb();
@@ -211,6 +212,7 @@ class TextbookAiController extends Controller
             $row = $stmt->fetch(\PDO::FETCH_ASSOC);
             if (!empty($row['image_path'])) {
                 $dbImg = $row['image_path'];
+                $dbImagePath = $dbImg;
                 if (file_exists($dbImg)) {
                     $resolvedPath = $dbImg;
                 } elseif (file_exists($this->imagesBasePath . '/' . $dbImg)) {
@@ -243,7 +245,12 @@ class TextbookAiController extends Controller
         }
 
         if (!$resolvedPath || !file_exists($resolvedPath)) {
-            return response()->json(['error' => 'Page image not found', 'grade' => $grade, 'subject' => $subject, 'page' => $page], 404);
+            // Hosted deployment (Render): the page images (1.75 GB) are not
+            // inside the server image — they live in the GitHub repo.
+            // Redirect to the raw file so the app still shows the exact
+            // book page (zoom works on the loaded image).
+            $cdnPath = $dbImagePath ?? "grade_{$grade}/{$subjectDir}/p{$padPage}.jpg";
+            return redirect("https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/page_images/{$cdnPath}");
         }
 
         return response()->file($resolvedPath, [
@@ -814,7 +821,7 @@ class TextbookAiController extends Controller
         $primaryPageNum = $targetPageNum;
         $primaryPrintedPage = ($primaryPageNum >= 12) ? ($primaryPageNum - 11) : $primaryPageNum;
         $primaryImgUrl  = url("/api/ai/textbook/page-image/{$gradeNum}/{$subjectName}/{$primaryPageNum}");
-        $markdownParts[] = "#### 🖼️ Textbook Page Section Image (Grade {$gradeNum} {$subjectName}, Page {$primaryPrintedPage})\n![Grade {$gradeNum} {$subjectName} Page {$primaryPrintedPage}]({$primaryImgUrl})\n";
+        $markdownParts[] = "#### 🖼️ Exercise {$exSubNum} — textbook page image below (Grade {$gradeNum} {$subjectName}, Page {$primaryPrintedPage})\n";
 
         $markdownParts[] = $isAmharic
             ? "ለ{$unitTitle} Exercise {$exSubNum} የተሟሉ የጥያቄ በጥያቄ መልሶች እና ደረጃ በደረጃ ስራዎች እዚህ ይገኛሉ፡\n"
@@ -875,6 +882,29 @@ class TextbookAiController extends Controller
             $pagesRef = $filteredPages;
         }
 
+        // Locate the exact exercise block on each page (Gemini vision,
+        // cached) so the app shows ONLY the exercise part — cut from the
+        // page — instead of two full pages. If the exercise does not
+        // continue onto the end page, drop that page ref.
+        $croppedPages = [];
+        foreach ($pagesRef as $p) {
+            $crop = $this->locateExerciseCrop($gradeNum, $subjectName, $exSubNum, (int) $p['page_number']);
+            if ($crop !== null) {
+                if (empty($crop['found'])) {
+                    if ((int) $p['page_number'] !== (int) $targetPageNum) {
+                        continue; // exercise does not continue here
+                    }
+                } else {
+                    $p['crop_top']    = $crop['top'];
+                    $p['crop_bottom'] = $crop['bottom'];
+                }
+            }
+            $croppedPages[] = $p;
+        }
+        if (!empty($croppedPages)) {
+            $pagesRef = $croppedPages;
+        }
+
         return response()->json([
             'success'           => true,
             'response'          => $fullMarkdown,
@@ -882,6 +912,122 @@ class TextbookAiController extends Controller
             'pages'             => $pagesRef,
             'suggested_actions' => ['Explain more', 'Give 2 examples', 'Quiz me', 'Show textbook page'],
         ]);
+    }
+
+    /**
+     * Locate the Exercise block on one page image using Gemini vision.
+     * Returns ['found' => bool, 'top' => float, 'bottom' => float] with
+     * top/bottom as fractions of page height, or null when it cannot be
+     * determined (app then shows the full page). Results are cached in
+     * ai_cache so each exercise page is located only once.
+     */
+    private function locateExerciseCrop(int $grade, string $subject, string $exNum, int $page): ?array
+    {
+        $cacheKey = 'crop:' . hash('sha256', "{$grade}|{$subject}|{$exNum}|{$page}");
+        $cached = $this->getCachedResponse($cacheKey);
+        if ($cached && !empty($cached['response'])) {
+            $decoded = json_decode($cached['response'], true);
+            if (is_array($decoded) && array_key_exists('found', $decoded)) {
+                return $decoded;
+            }
+        }
+
+        $apiKey = config('services.gemini.api_key');
+        if (!$apiKey) return null;
+
+        // Page image bytes: local file when present, else the GitHub copy.
+        $imageBytes = null;
+        $db = $this->openDb();
+        $imagePath = null;
+        if ($db) {
+            try {
+                $stmt = $db->prepare("SELECT image_path FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number = ? LIMIT 1");
+                $stmt->execute([$grade, "%{$subject}%", $page]);
+                $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+                $imagePath = $row['image_path'] ?? null;
+            } catch (\Exception $e) {
+                // fall through to constructed path
+            }
+        }
+        if (!$imagePath) {
+            $subjectDir = str_replace([' ', '&'], ['_', 'and'], $subject);
+            $imagePath = "grade_{$grade}/{$subjectDir}/p" . str_pad($page, 4, '0', STR_PAD_LEFT) . ".jpg";
+        }
+        $localFile = $this->imagesBasePath . '/' . $imagePath;
+        if (file_exists($localFile)) {
+            $imageBytes = @file_get_contents($localFile);
+        } else {
+            try {
+                $resp = Http::timeout(20)->get(
+                    "https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/page_images/{$imagePath}"
+                );
+                if ($resp->successful()) {
+                    $imageBytes = $resp->body();
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Exercise crop image download failed: ' . $e->getMessage());
+            }
+        }
+        if (!$imageBytes) return null;
+
+        $prompt = "You are locating an exercise block on a textbook page image. "
+            . "The exercise is 'Exercise {$exNum}'. Find where this exercise's heading and questions are on this page. "
+            . "Cases: (a) The exercise heading is visible on this page: top = vertical fraction of the page height "
+            . "(0 = very top, 1 = very bottom) where the heading starts; bottom = fraction where the exercise questions end, "
+            . "before the next lesson/section heading, or 1.0 if the questions continue beyond this page. "
+            . "(b) No heading, but the top of the page continues exercise questions from the previous page: top = 0.0; "
+            . "bottom = fraction where those questions end, before the next heading. "
+            . "(c) This page contains no part of Exercise {$exNum}: found = false. "
+            . "Reply with ONLY this JSON, no other text: {\"found\": true, \"top\": 0.10, \"bottom\": 0.42}";
+
+        try {
+            $model = config('services.gemini.model', 'gemini-3.8-flash');
+            $response = Http::withHeaders([
+                'X-goog-api-key' => $apiKey,
+                'Content-Type'   => 'application/json',
+            ])->timeout(30)->post(
+                "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent",
+                [
+                    'contents' => [[
+                        'role'  => 'user',
+                        'parts' => [
+                            ['text' => $prompt],
+                            ['inline_data' => [
+                                'mime_type' => 'image/jpeg',
+                                'data'      => base64_encode($imageBytes),
+                            ]],
+                        ],
+                    ]],
+                    'generationConfig' => ['temperature' => 0, 'maxOutputTokens' => 200],
+                ]
+            );
+            if (!$response->successful()) {
+                Log::warning('Exercise crop vision call failed: HTTP ' . $response->status());
+                return null;
+            }
+            $rawText = $response->json('candidates.0.content.parts.0.text') ?? '';
+            $rawText = trim(str_replace(['```json', '```'], '', $rawText));
+            $decoded = json_decode($rawText, true);
+            if (!is_array($decoded) || !array_key_exists('found', $decoded)) {
+                return null;
+            }
+            if (empty($decoded['found'])) {
+                $result = ['found' => false, 'top' => 0.0, 'bottom' => 1.0];
+            } else {
+                $top    = max(0.0, min(0.95, (float) ($decoded['top'] ?? 0)));
+                $bottom = max(0.05, min(1.0, (float) ($decoded['bottom'] ?? 1)));
+                // Small safety margins so nothing is cut off.
+                $top    = max(0.0, $top - 0.02);
+                $bottom = min(1.0, $bottom + 0.02);
+                if ($bottom - $top < 0.05) return null;
+                $result = ['found' => true, 'top' => round($top, 3), 'bottom' => round($bottom, 3)];
+            }
+            $this->saveCachedResponse($cacheKey, json_encode($result), 'gemini-vision-crop');
+            return $result;
+        } catch (\Throwable $e) {
+            Log::warning('Exercise crop locate failed: ' . $e->getMessage());
+            return null;
+        }
     }
 
     private function likeSearch(\PDO $db, string $query, array $grades, array $subjects): array
@@ -1161,8 +1307,7 @@ PROMPT;
             'printed_page_number' => ($p['page_number'] >= 12) ? ($p['page_number'] - 11) : $p['page_number'],
             'chapter'             => $p['chapter'],
             'preview'             => $p['content_preview'],
-            'has_image'           => !empty($p['image_path'])
-                && file_exists($this->imagesBasePath . '/' . $p['image_path']),
+            'has_image'           => !empty($p['image_path']),
             'image_url'           => !empty($p['image_path'])
                 ? url("/api/ai/textbook/page-image/{$p['grade']}/{$p['subject']}/{$p['page_number']}")
                 : null,
