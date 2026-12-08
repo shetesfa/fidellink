@@ -89,7 +89,7 @@ class GoogleAuthController extends Controller
 
         $userData = json_encode($user->load('role', 'settings'));
         $tokenJson = json_encode($token);
-        $frontendUrl = rtrim((string) env('FRONTEND_URL', 'http://localhost:3000'), '/');
+        $frontendUrl = rtrim((string) env('FRONTEND_URL', 'https://shetesfa.github.io/fidellink'), '/');
         $redirectUrl = $frontendUrl . '/?token=' . urlencode($token) . '&user=' . urlencode($userData);
 
         return response("
