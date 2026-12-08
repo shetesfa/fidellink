@@ -265,7 +265,11 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
                   borderRadius: BorderRadius.circular(12),
                   child: SizedBox(
                     height: 560,
-                    child: _PageImageViewer(imageUrl: imageUrl),
+                    child: _PageImageViewer(
+                      imageUrl: imageUrl,
+                      cropTop: (page['crop_top'] as num?)?.toDouble(),
+                      cropBottom: (page['crop_bottom'] as num?)?.toDouble(),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -536,7 +540,11 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
               onPressed: () => Navigator.pop(context),
             ),
           ),
-          body: _PageImageViewer(imageUrl: imageUrl),
+          body: _PageImageViewer(
+            imageUrl: imageUrl,
+            cropTop: (page['crop_top'] as num?)?.toDouble(),
+            cropBottom: (page['crop_bottom'] as num?)?.toDouble(),
+          ),
         ),
       ),
     );
@@ -725,6 +733,32 @@ class _MessageBubble extends StatelessWidget {
             ),
           ),
         ),
+        // Cropped exercise page images — only the exercise part of the
+        // page, shown directly in the answer. Tap for the viewer.
+        for (final page in msg.pages.where((p) =>
+            p['has_image'] == true &&
+            p['image_url'] != null &&
+            p['crop_top'] != null)) ...[
+          const SizedBox(height: 8),
+          GestureDetector(
+            onTap: () => onPageTap(page),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: _CroppedPageImage(
+                imageUrl: page['image_url'] as String,
+                cropTop: (page['crop_top'] as num).toDouble(),
+                cropBottom: (page['crop_bottom'] as num).toDouble(),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, left: 4),
+            child: Text(
+              '📄 ${page['subject']} — Page ${page['printed_page_number'] ?? page['page_number']} (tap to zoom / full page)',
+              style: const TextStyle(fontSize: 11, color: _text2),
+            ),
+          ),
+        ],
         // Page references
         if (msg.pages.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -1008,7 +1042,13 @@ class _CopyButtonState extends State<_CopyButton> {
 // ─────────────────────────────────────────────────────────────────────────────
 class _PageImageViewer extends StatefulWidget {
   final String imageUrl;
-  const _PageImageViewer({required this.imageUrl});
+  final double? cropTop;
+  final double? cropBottom;
+  const _PageImageViewer({
+    required this.imageUrl,
+    this.cropTop,
+    this.cropBottom,
+  });
 
   @override
   State<_PageImageViewer> createState() => _PageImageViewerState();
@@ -1017,6 +1057,9 @@ class _PageImageViewer extends StatefulWidget {
 class _PageImageViewerState extends State<_PageImageViewer> {
   final TransformationController _controller = TransformationController();
   TapDownDetails? _doubleTapDetails;
+  bool _showFullPage = false;
+
+  bool get _hasCrop => widget.cropTop != null && widget.cropBottom != null;
 
   @override
   void dispose() {
@@ -1084,7 +1127,15 @@ class _PageImageViewerState extends State<_PageImageViewer> {
               maxScale: 5.0,
               boundaryMargin: const EdgeInsets.all(120),
               child: SizedBox.expand(
-                child: Image.network(
+                child: (_hasCrop && !_showFullPage)
+                    ? Center(
+                        child: _CroppedPageImage(
+                          imageUrl: widget.imageUrl,
+                          cropTop: widget.cropTop!,
+                          cropBottom: widget.cropBottom!,
+                        ),
+                      )
+                    : Image.network(
                   widget.imageUrl,
                   fit: BoxFit.contain,
                   loadingBuilder: (_, child, progress) => progress == null
@@ -1121,6 +1172,16 @@ class _PageImageViewerState extends State<_PageImageViewer> {
               const SizedBox(height: 10),
               _zoomButton(Icons.fullscreen_exit,
                   () => _controller.value = Matrix4.identity()),
+              if (_hasCrop) ...[
+                const SizedBox(height: 10),
+                _zoomButton(
+                  _showFullPage ? Icons.crop : Icons.fullscreen,
+                  () => setState(() {
+                    _showFullPage = !_showFullPage;
+                    _controller.value = Matrix4.identity();
+                  }),
+                ),
+              ],
             ],
           ),
         ),
@@ -1136,6 +1197,64 @@ class _PageImageViewerState extends State<_PageImageViewer> {
           ),
         ),
       ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  One vertical band of a textbook page image (the exercise part only),
+//  shown full-width. cropTop/cropBottom are fractions of the page height.
+// ─────────────────────────────────────────────────────────────────────────────
+class _CroppedPageImage extends StatelessWidget {
+  final String imageUrl;
+  final double cropTop;
+  final double cropBottom;
+  const _CroppedPageImage({
+    required this.imageUrl,
+    required this.cropTop,
+    required this.cropBottom,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final band = (cropBottom - cropTop).clamp(0.05, 1.0).toDouble();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        // Textbook pages are A4-like (width/height ≈ 0.72).
+        final imageHeight = width / 0.72;
+        return SizedBox(
+          width: width,
+          height: imageHeight * band,
+          child: ClipRect(
+            child: Stack(
+              children: [
+                Positioned(
+                  top: -cropTop * imageHeight,
+                  left: 0,
+                  width: width,
+                  height: imageHeight,
+                  child: Image.network(
+                    imageUrl,
+                    fit: BoxFit.fill,
+                    loadingBuilder: (_, child, progress) => progress == null
+                        ? child
+                        : const Center(
+                            child: CircularProgressIndicator(color: _purple),
+                          ),
+                    errorBuilder: (_, __, ___) => const Center(
+                      child: Text(
+                        'Page image not available.',
+                        style: TextStyle(color: _text2),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
