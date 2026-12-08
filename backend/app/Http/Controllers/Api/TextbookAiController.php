@@ -669,248 +669,148 @@ class TextbookAiController extends Controller
 
     private function handleGradePackExerciseRequest(string $question, array $grades, array $subjects, string $language): ?JsonResponse
     {
-        // 1. Detect Unit number (default 1)
+        $isAmharic = ($language === 'am' || preg_match('/[\x{1200}-\x{137F}]/u', $question));
+
+        // 1. Grade: the question text wins over the UI grade selection.
+        //    ("...exercise 3.2 maths grade 8" while G9 is selected must
+        //    answer from the Grade 8 book, not Grade 9.)
+        $gradeNum = (int) ($grades[0] ?? 9);
+        if (preg_match('/(?i)grade\s*(\d{1,2})/', $question, $gMatch)
+            || preg_match('/(\d{1,2})\s*(?:ኛ|th|st|nd|rd)?\s*(?:ክፍል|grade)/iu', $question, $gMatch)) {
+            $parsed = (int) $gMatch[1];
+            if ($parsed >= 1 && $parsed <= 12) {
+                $gradeNum = $parsed;
+            }
+        }
+
+        // 2. Exercise number (e.g. 3.2); unit derives from it when absent.
+        if (!preg_match('/(?i)exercise\s*([\d]+\.[\d]+|[\d]+)/', $question, $exMatch)) {
+            return null; // no specific exercise -> general textbook search
+        }
+        $exSubNum = $exMatch[1];
         preg_match('/(?i)unit\s*(\d+)/', $question, $uMatch);
-        $unitNum = isset($uMatch[1]) ? (int)$uMatch[1] : 1;
+        $unitNum = isset($uMatch[1]) ? (int) $uMatch[1] : (int) explode('.', $exSubNum)[0];
 
-        // 2. Detect Subject
-        $subjectKey = 'mathematics'; // default
-        if (!empty($subjects) && !empty($subjects[0])) {
-            $subjectKey = strtolower($subjects[0]);
-        }
-        foreach (['biology', 'chemistry', 'mathematics', 'physics', 'english', 'history', 'geography', 'civics', 'economics', 'information_technology'] as $sub) {
-            if (mb_strpos(strtolower($question), $sub) !== false || mb_strpos(strtolower($question), substr($sub, 0, 4)) !== false) {
-                $subjectKey = $sub;
-                break;
-            }
-        }
-
-        $unitFolder = sprintf('unit_%02d', $unitNum);
-
-        // 3. Locate installed Grade Pack exercises.json
-        $packsDir = storage_path('app/grade_packs');
-        if (!File::exists($packsDir)) return null;
-
-        $dirs = File::directories($packsDir);
-        $exFile = null;
-
-        $gradeReq = $grades[0] ?? 9;
-        $gradePrefix = 'g' . $gradeReq . '_pack_';
-
-        foreach ($dirs as $packDir) {
-            $dirName = basename($packDir);
-            if (!str_starts_with($dirName, $gradePrefix)) {
-                continue;
-            }
-            $files = File::allFiles($packDir);
-            foreach ($files as $f) {
-                $path = str_replace(['\\', '/'], '/', $f->getRealPath());
-                if (str_contains(strtolower($path), '/' . $subjectKey . '/') &&
-                    str_contains(strtolower($path), '/' . $unitFolder . '/') &&
-                    str_ends_with(strtolower($path), '/exercises.json')) {
-                    $exFile = $f->getRealPath();
+        // 3. Subject detection (question text first, then UI selection).
+        $subjectKey = null;
+        $subjectMap = [
+            'mathematics' => ['mathematics', 'maths', 'math', 'ሂሳብ'],
+            'biology'     => ['biology', 'bio', 'ባዮሎጂ'],
+            'chemistry'   => ['chemistry', 'chem', 'ኬሚስትሪ'],
+            'physics'     => ['physics', 'ፊዚክስ'],
+            'english'     => ['english', 'እንግሊዝኛ'],
+            'history'     => ['history', 'ታሪክ'],
+            'geography'   => ['geography', 'ጂኦግራፊ'],
+            'civics'      => ['civics', 'citizenship', 'ዜግነት'],
+            'economics'   => ['economics', 'ኢኮኖሚክስ'],
+            'information_technology' => ['information technology', 'ict', 'it'],
+        ];
+        $lowerQ = mb_strtolower($question);
+        foreach ($subjectMap as $key => $aliases) {
+            foreach ($aliases as $alias) {
+                if (mb_strpos($lowerQ, $alias) !== false) {
+                    $subjectKey = $key;
                     break 2;
                 }
             }
         }
-
-        if (!$exFile || !File::exists($exFile)) return null;
-
-        $data = json_decode(File::get($exFile), true);
-        $exercises = $data['exercises'] ?? [];
-        if (empty($exercises)) return null;
-
-        $isAmharic = ($language === 'am' || preg_match('/[\x{1200}-\x{137F}]/u', $question));
-        $unitTitle = $data['unit_title'] ?? "Unit {$unitNum}";
-        $subjectName = ucwords($subjectKey);
-        $gradeNum = $data['grade'] ?? ($grades[0] ?? 9);
-
-        $markdownParts = [];
-        $markdownParts[] = $isAmharic 
-            ? "### 📝 {$gradeNum}ኛ ክፍል {$subjectName} — የ{$unitTitle} መልሶች እና ደረጃ በደረጃ ማብራሪያዎች"
-            : "### 📝 Grade {$gradeNum} {$subjectName} — {$unitTitle} Exercise Worked Solutions";
-
-        // Add Section Worked Learning Example / Concept Rule before questions
-        $exampleHeader = $isAmharic ? "#### 📖 መማሪያ ምሳሌ እና መሠረታዊ ሕግ (Learning Example & Core Rule)" : "#### 📖 Section Worked Example & Core Rule";
-        $exampleBody = $isAmharic
-            ? "> **💡 መሠረታዊ ሕግ (Core Rule)**፡ *በ{$unitTitle} ውስጥ የተሰጡትን ጥያቄዎች ለመስራት* በመጀመሪያ **የትርጉም ደንቡን** ወይም **የሂሳብ ቀመሩን (Formula)** ይለዩ። ከተሰጠው የመጽሐፍ ገጽ መረጃ መውሰድና **ደረጃ በደረጃ** መስራት ትክክለኛውን መልስ ያስገኛል።"
-            : "> **💡 Core Rule**: *To solve exercises in {$unitTitle}*, first identify the **defining rule** or **mathematical formula**. Extract givens from the textbook page, execute **step-by-step**, and verify your solution.";
-        
-        $markdownParts[] = "{$exampleHeader}\n{$exampleBody}\n";
-
-        // Detect target exercise page dynamically from textbook_sections index (with fallback)
-        preg_match('/(?i)exercise\s*([\d\.]+)/', $question, $exMatch);
-        $exSubNum = isset($exMatch[1]) ? $exMatch[1] : '1.1';
-
-        $targetPageNum = 15;
-        $targetEndPageNum = 16;
-        $dbLookup = $this->openDb();
-        if ($dbLookup) {
-            try {
-                $secStmt = $dbLookup->prepare("
-                    SELECT page_number, end_page_number
-                    FROM textbook_sections
-                    WHERE grade = ? AND subject LIKE ? AND item_type = 'exercise'
-                      AND (item_number = ? OR item_number LIKE ?)
-                    ORDER BY page_number ASC LIMIT 1
-                ");
-                $secStmt->execute([$gradeNum, "%{$subjectKey}%", $exSubNum, "{$exSubNum}%"]);
-                $secFound = $secStmt->fetch(\PDO::FETCH_ASSOC);
-                if ($secFound) {
-                    $targetPageNum = (int) $secFound['page_number'];
-                    $targetEndPageNum = (int) ($secFound['end_page_number'] ?? ($targetPageNum + 1));
-                }
-            } catch (\Exception $e) {
-                Log::warning('Dynamic exercise page lookup warning: ' . $e->getMessage());
-            }
+        if ($subjectKey === null && !empty($subjects[0])) {
+            $subjectKey = strtolower(str_replace(' ', '_', $subjects[0]));
         }
+        $subjectKey = $subjectKey ?? 'mathematics';
+        $subjectName = ucwords(str_replace('_', ' ', $subjectKey));
+        if ($subjectKey === 'civics') $subjectName = 'Citizenship';
 
-        // Filter exercises matching requested exercise name if specific sub-exercise asked
-        $filteredExercises = array_values(array_filter($exercises, function($item) use ($exSubNum) {
-            $name = $item['exercise_name'] ?? '';
-            return str_contains($name, $exSubNum) || str_contains($item['exercise_id'] ?? '', "ex{$exSubNum}");
-        }));
-        if (!empty($filteredExercises)) {
-            $exercises = $filteredExercises;
-        }
-
-        // Fetch actual page numbers and images from textbooks.db for Unit 1, starting with the exact exercise page
-        $pagesRef = [];
+        // 4. Locate the exercise in the textbook sections index.
         $db = $this->openDb();
-        if ($db) {
-            $unitSearchStr = "%Unit " . $unitNum . "%";
-            $sql = "SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 300) as content_preview, image_path 
-                    FROM textbook_pages 
-                    WHERE grade = {$gradeNum} AND subject LIKE ? 
-                      AND (page_number IN ({$targetPageNum}, {$targetEndPageNum}) OR (page_number >= 5 AND page_number <= 450 AND (chapter LIKE ? OR content LIKE ?)))
-                    ORDER BY CASE WHEN page_number = {$targetPageNum} THEN 0 WHEN page_number = {$targetEndPageNum} THEN 1 ELSE page_number END ASC LIMIT 6";
-            try {
-                $stmt = $db->prepare($sql);
-                $stmt->execute(['%' . $subjectKey . '%', $unitSearchStr, $unitSearchStr]);
-                $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-                if (!empty($rows)) {
-                    $pagesRef = $this->formatPageRefs($rows);
-                }
-            } catch (\Exception $e) {
-                Log::warning('Exercise page lookup error: ' . $e->getMessage());
+        if (!$db) return null;
+        $targetPageNum = null;
+        $targetEndPageNum = null;
+        try {
+            $secStmt = $db->prepare("
+                SELECT page_number, end_page_number, subject
+                FROM textbook_sections
+                WHERE grade = ? AND subject LIKE ? AND item_type = 'exercise'
+                  AND item_number = ?
+                ORDER BY page_number ASC LIMIT 1
+            ");
+            $secStmt->execute([$gradeNum, "%{$subjectKey}%", $exSubNum]);
+            $secFound = $secStmt->fetch(\PDO::FETCH_ASSOC);
+            if ($secFound) {
+                $targetPageNum = (int) $secFound['page_number'];
+                $targetEndPageNum = (int) ($secFound['end_page_number'] ?? ($targetPageNum + 1));
+                $subjectName = $secFound['subject'];
             }
+        } catch (\Exception $e) {
+            Log::warning('Exercise section lookup warning: ' . $e->getMessage());
+        }
+        if ($targetPageNum === null) {
+            return null; // unknown exercise -> general textbook search
         }
 
-        if (empty($pagesRef)) {
-            $pagesRef = [
-                [
-                    'grade'       => $gradeNum,
-                    'subject'     => $subjectName,
-                    'page_number' => $targetPageNum,
-                    'chapter'     => $unitTitle,
-                    'preview'     => "Exercise {$exSubNum} Worked Solutions",
-                    'has_image'   => true,
-                    'image_url'   => url("/api/ai/textbook/page-image/{$gradeNum}/{$subjectName}/{$targetPageNum}"),
-                ]
-            ];
+        // 5. Page refs for the exercise pages (images exist for Grades 1-10;
+        //    Grade 11-12 images are not uploaded yet).
+        $pagesRef = [];
+        try {
+            $stmt = $db->prepare("
+                SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 300) as content_preview, image_path
+                FROM textbook_pages
+                WHERE grade = ? AND subject LIKE ? AND page_number IN (?, ?)
+                ORDER BY page_number ASC
+            ");
+            $stmt->execute([$gradeNum, "%{$subjectKey}%", $targetPageNum, $targetEndPageNum]);
+            $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+            $pagesRef = $this->formatPageRefs($rows);
+            foreach ($pagesRef as &$p) {
+                if ($gradeNum > 10) {
+                    $p['has_image'] = false;
+                    $p['image_url'] = null;
+                }
+            }
+            unset($p);
+        } catch (\Exception $e) {
+            Log::warning('Exercise page lookup error: ' . $e->getMessage());
         }
 
-        // Ensure targetPageNum is at index 0 of pagesRef for right panel sync
-        usort($pagesRef, function($a, $b) use ($targetPageNum) {
-            if ($a['page_number'] == $targetPageNum) return -1;
-            if ($b['page_number'] == $targetPageNum) return 1;
-            return $a['page_number'] <=> $b['page_number'];
-        });
-
-        // Primary exercise page is targetPageNum (Printed page = targetPageNum - 11)
-        $primaryPageNum = $targetPageNum;
-        $primaryPrintedPage = ($primaryPageNum >= 12) ? ($primaryPageNum - 11) : $primaryPageNum;
-        $primaryImgUrl  = url("/api/ai/textbook/page-image/{$gradeNum}/{$subjectName}/{$primaryPageNum}");
-        $markdownParts[] = "#### 🖼️ Exercise {$exSubNum} — textbook page image below (Grade {$gradeNum} {$subjectName}, Page {$primaryPrintedPage})\n";
-
-        $markdownParts[] = $isAmharic
-            ? "ለ{$unitTitle} Exercise {$exSubNum} የተሟሉ የጥያቄ በጥያቄ መልሶች እና ደረጃ በደረጃ ስራዎች እዚህ ይገኛሉ፡\n"
-            : "Here are the complete question-by-question worked solutions for {$unitTitle} Exercise {$exSubNum}:\n";
-
-        // Textbook is the source of truth: grade-pack exercises do not map
-        // 1:1 to textbook exercise numbers (Exercise 2.1 was answered with
-        // GCF/LCM questions from later pages). Solve the REAL questions
-        // from the textbook pages with Gemini; pack data is only a fallback.
-        $solvedFromTextbook = $this->solveExerciseFromTextbook(
+        // 6. Solve the REAL textbook questions with Gemini.
+        $solved = $this->solveExerciseFromTextbook(
             $gradeNum, $subjectName, $subjectKey, $exSubNum,
             $targetPageNum, $targetEndPageNum, $isAmharic, $language
         );
-        $providerName = 'ፊደልሊንክ AI Grade Pack Tutor';
-        if ($solvedFromTextbook !== null) {
-            $markdownParts[] = $solvedFromTextbook;
-            $providerName = 'ፊደልሊንክ AI Textbook Tutor';
-        } else {
-        foreach ($exercises as $idx => $ex) {
-            $num = $idx + 1;
-            $q = $isAmharic ? ($ex['question_amharic'] ?? $ex['question']) : $ex['question'];
-            $q = $this->formatQuestionStatement($q);
+        $providerName = 'ፊደልሊንክ AI Textbook Tutor';
+        $bodyMarkdown = $solved;
 
-            $ans = $isAmharic ? ($ex['correct_answer_amharic'] ?? $ex['correct_answer']) : $ex['correct_answer'];
-            $ans = $this->formatQuestionStatement($ans);
-
-            $step = $isAmharic ? ($ex['step_by_step_explanation_amharic'] ?? $ex['step_by_step_explanation']) : $ex['step_by_step_explanation'];
-            $work = $isAmharic ? ($ex['formula_or_working_amharic'] ?? $ex['formula_or_working']) : $ex['formula_or_working'];
-            
-            // Calculate real printed textbook page number (Printed Page vs PDF Page)
-            $realPage = (int)($ex['source_page'] ?? $targetPageNum);
-            $printedPage = ($realPage >= 12) ? ($realPage - 11) : $realPage;
-
-            $qStr = "#### 🔹 Question {$num}\n**{$q}**\n";
-            $ansStr = "**✅ Correct Answer**:\n{$ans}\n";
-            $workStr = !empty($work) ? "**🧮 Formula / Working**: `{$work}`\n" : "";
-            $stepStr = "**📝 Step-by-Step Explanation**:\n{$step}";
-            $citeStr = "\n*📖 Textbook Source: Grade {$gradeNum} {$subjectName}, Page {$printedPage}*";
-
-            $markdownParts[] = implode("\n", array_filter([$qStr, $ansStr, $workStr, $stepStr, $citeStr]));
-            $markdownParts[] = "---\n";
+        // 7. Fallback: grade-pack exercises — only real content, never the
+        //    template filler ("Verified step-by-step academic answer...").
+        if ($bodyMarkdown === null) {
+            $packBody = $this->gradePackExerciseMarkdown($gradeNum, $subjectKey, $unitNum, $exSubNum, $isAmharic);
+            if ($packBody !== null) {
+                $bodyMarkdown = $packBody;
+                $providerName = 'ፊደልሊንክ AI Grade Pack Tutor';
+            }
         }
-        } // end pack fallback
-
-        $fullMarkdown = implode("\n", $markdownParts);
-
-        if (empty($pagesRef)) {
-            $pagesRef = [
-                [
-                    'grade'               => $gradeNum,
-                    'subject'             => $subjectName,
-                    'page_number'         => $targetPageNum,
-                    'printed_page_number' => ($targetPageNum >= 12) ? ($targetPageNum - 11) : $targetPageNum,
-                    'chapter'             => $unitTitle,
-                    'preview'             => "Exercise {$exSubNum} Worked Solutions",
-                    'has_image'           => true,
-                    'image_url'           => url("/api/ai/textbook/page-image/{$gradeNum}/{$subjectName}/{$targetPageNum}"),
-                ]
-            ];
-        } else {
-            // Keep both the target page (N) and its adjacent next page (N+1) so split exercises are complete
-            $filteredPages = [];
-            foreach ($pagesRef as $p) {
-                $pNum = (int)$p['page_number'];
-                if ($pNum === (int)$targetPageNum || $pNum === (int)$targetEndPageNum) {
-                    $filteredPages[] = $p;
-                }
-            }
-            if (empty($filteredPages)) {
-                $filteredPages[] = $pagesRef[0];
-            }
-            $pagesRef = $filteredPages;
+        if ($bodyMarkdown === null) {
+            return null; // let general textbook search answer honestly
         }
 
-        // Locate the exact exercise block on each page (Gemini vision,
-        // cached) so the app shows ONLY the exercise part — cut from the
-        // page — instead of two full pages. If the exercise does not
-        // continue onto the end page, drop that page ref.
+        // 8. Crop each exercise page to the exercise block only.
         $croppedPages = [];
         foreach ($pagesRef as $p) {
-            $crop = $this->locateExerciseCrop($gradeNum, $subjectName, $exSubNum, (int) $p['page_number'], (int) $p['page_number'] > (int) $targetPageNum);
-            if ($crop !== null) {
-                if (empty($crop['found'])) {
-                    if ((int) $p['page_number'] !== (int) $targetPageNum) {
-                        continue; // exercise does not continue here
+            if (!empty($p['has_image'])) {
+                $crop = $this->locateExerciseCrop(
+                    $gradeNum, $subjectName, $exSubNum,
+                    (int) $p['page_number'],
+                    (int) $p['page_number'] > $targetPageNum
+                );
+                if ($crop !== null) {
+                    if (empty($crop['found'])) {
+                        if ((int) $p['page_number'] !== $targetPageNum) {
+                            continue; // exercise does not continue here
+                        }
+                    } else {
+                        $p['crop_top']    = $crop['top'];
+                        $p['crop_bottom'] = $crop['bottom'];
                     }
-                } else {
-                    $p['crop_top']    = $crop['top'];
-                    $p['crop_bottom'] = $crop['bottom'];
                 }
             }
             $croppedPages[] = $p;
@@ -919,13 +819,91 @@ class TextbookAiController extends Controller
             $pagesRef = $croppedPages;
         }
 
+        $primaryPrintedPage = ($targetPageNum >= 12) ? ($targetPageNum - 11) : $targetPageNum;
+        $header = $isAmharic
+            ? "### 📝 {$gradeNum}ኛ ክፍል {$subjectName} — Exercise {$exSubNum} መልሶች\n"
+              . "#### 🖼️ Exercise {$exSubNum} — የመጽሐፉ ገጽ ስዕል ከታች (ገጽ {$primaryPrintedPage})\n"
+            : "### 📝 Grade {$gradeNum} {$subjectName} — Exercise {$exSubNum} Worked Solutions\n"
+              . "#### 🖼️ Exercise {$exSubNum} — textbook page image below (Grade {$gradeNum} {$subjectName}, Page {$primaryPrintedPage})\n";
+
         return response()->json([
             'success'           => true,
-            'response'          => $fullMarkdown,
+            'response'          => $header . "\n" . $bodyMarkdown,
             'provider'          => $providerName,
             'pages'             => $pagesRef,
             'suggested_actions' => ['Explain more', 'Give 2 examples', 'Quiz me', 'Show textbook page'],
         ]);
+    }
+
+    /**
+     * Grade-pack exercise markdown fallback. Returns null when no pack
+     * exists for the grade/subject/unit or the pack content is template
+     * filler (which must never be shown to students as an answer).
+     */
+    private function gradePackExerciseMarkdown(int $gradeNum, string $subjectKey, int $unitNum, string $exSubNum, bool $isAmharic): ?string
+    {
+        $packsDir = storage_path('app/grade_packs');
+        if (!File::exists($packsDir)) return null;
+
+        $unitFolder = sprintf('unit_%02d', $unitNum);
+        $gradePrefix = 'g' . $gradeNum . '_pack_';
+        $exFile = null;
+        foreach (File::directories($packsDir) as $packDir) {
+            if (!str_starts_with(basename($packDir), $gradePrefix)) continue;
+            foreach (File::allFiles($packDir) as $f) {
+                $path = str_replace(['\\', '/'], '/', $f->getRealPath());
+                if (str_contains(strtolower($path), '/' . $subjectKey . '/')
+                    && str_contains(strtolower($path), '/' . $unitFolder . '/')
+                    && str_ends_with(strtolower($path), '/exercises.json')) {
+                    $exFile = $f->getRealPath();
+                    break 2;
+                }
+            }
+        }
+        if (!$exFile) return null;
+
+        $data = json_decode(File::get($exFile), true);
+        $exercises = $data['exercises'] ?? [];
+        if (empty($exercises)) return null;
+
+        $filtered = array_values(array_filter($exercises, function ($item) use ($exSubNum) {
+            return str_contains($item['exercise_name'] ?? '', $exSubNum)
+                || str_contains($item['exercise_id'] ?? '', "ex{$exSubNum}");
+        }));
+        if (!empty($filtered)) $exercises = $filtered;
+
+        // Drop template-filler items; if nothing real remains, no fallback.
+        $fillerMarkers = [
+            'Verified step-by-step academic answer',
+            'Analyze and solve the textbook problem',
+            'Governing formula/working from',
+            'Identify given parameters',
+        ];
+        $exercises = array_values(array_filter($exercises, function ($item) use ($fillerMarkers) {
+            $blob = ($item['question'] ?? '') . ' ' . ($item['correct_answer'] ?? '')
+                . ' ' . ($item['step_by_step_explanation'] ?? '');
+            foreach ($fillerMarkers as $marker) {
+                if (str_contains($blob, $marker)) return false;
+            }
+            return true;
+        }));
+        if (empty($exercises)) return null;
+
+        $parts = [];
+        foreach ($exercises as $idx => $ex) {
+            $num = $idx + 1;
+            $q = $this->formatQuestionStatement($isAmharic ? ($ex['question_amharic'] ?? $ex['question']) : $ex['question']);
+            $ans = $this->formatQuestionStatement($isAmharic ? ($ex['correct_answer_amharic'] ?? $ex['correct_answer']) : $ex['correct_answer']);
+            $step = $isAmharic ? ($ex['step_by_step_explanation_amharic'] ?? $ex['step_by_step_explanation']) : $ex['step_by_step_explanation'];
+            $work = $isAmharic ? ($ex['formula_or_working_amharic'] ?? $ex['formula_or_working']) : $ex['formula_or_working'];
+            $qStr = "#### 🔹 Question {$num}\n**{$q}**\n";
+            $ansStr = "**✅ Correct Answer**:\n{$ans}\n";
+            $workStr = !empty($work) ? "**🧮 Formula / Working**: `{$work}`\n" : "";
+            $stepStr = "**📝 Step-by-Step Explanation**:\n{$step}";
+            $parts[] = implode("\n", array_filter([$qStr, $ansStr, $workStr, $stepStr]));
+            $parts[] = "---\n";
+        }
+        return implode("\n", $parts);
     }
 
     /**
