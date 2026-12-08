@@ -1015,7 +1015,7 @@ class TextbookAiController extends Controller
      */
     private function locateExerciseCrop(int $grade, string $subject, string $exNum, int $page, bool $isContinuation = false): ?array
     {
-        $cacheKey = 'crop2:' . hash('sha256', "{$grade}|{$subject}|{$exNum}|{$page}|" . ($isContinuation ? 'cont' : 'start'));
+        $cacheKey = 'crop3:' . hash('sha256', "{$grade}|{$subject}|{$exNum}|{$page}|" . ($isContinuation ? 'cont' : 'start'));
         $cached = $this->getCachedResponse($cacheKey);
         if ($cached && !empty($cached['response'])) {
             $decoded = json_decode($cached['response'], true);
@@ -1082,6 +1082,7 @@ class TextbookAiController extends Controller
             . "If the page top continues exercise questions from the previous page (no heading), the box starts at the very top (ymin = 0) "
             . "and ends where those questions end. "
             . "If this page contains no part of Exercise {$exNum}, reply found = false. "
+            . "The box must TIGHTLY bound only the exercise block — never return the whole page [0,0,1000,1000]. "
             . "Coordinates use the 0-1000 scale: box_2d = [ymin, xmin, ymax, xmax]. "
             . "Reply with ONLY this JSON, no other text: {\"found\": true, \"box_2d\": [100, 0, 420, 1000]}";
         }
@@ -1156,6 +1157,12 @@ class TextbookAiController extends Controller
                 $bottom = min(1.0, $bottom + 0.02);
                 if ($bottom - $top < 0.05) {
                     Log::warning("Exercise crop band too thin: top={$top} bottom={$bottom}");
+                    return null;
+                }
+                if ($bottom - $top > 0.85) {
+                    // Vision returned (nearly) the whole page — not a real
+                    // location. Reject without caching so the next ask retries.
+                    Log::warning("Exercise crop band too large: top={$top} bottom={$bottom}");
                     return null;
                 }
                 $result = ['found' => true, 'top' => round($top, 3), 'bottom' => round($bottom, 3)];
