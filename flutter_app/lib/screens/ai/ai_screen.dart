@@ -263,18 +263,9 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
               if (imageUrl != null) ...[
                 ClipRRect(
                   borderRadius: BorderRadius.circular(12),
-                  child: InteractiveViewer(
-                    minScale: 0.8, maxScale: 4.0,
-                    child: Image.network(
-                      imageUrl,
-                      fit: BoxFit.contain,
-                      loadingBuilder: (_, child, progress) => progress == null ? child : const Center(child: CircularProgressIndicator(color: _purpleL)),
-                      errorBuilder: (_, __, ___) => Container(
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(color: _card2, borderRadius: BorderRadius.circular(12), border: Border.all(color: _border)),
-                        child: const Center(child: Text('📄 Page Image Viewer\n(Indexed Textbook Image Preview)', style: TextStyle(color: _text2), textAlign: TextAlign.center)),
-                      ),
-                    ),
+                  child: SizedBox(
+                    height: 560,
+                    child: _PageImageViewer(imageUrl: imageUrl),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -545,35 +536,7 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
               onPressed: () => Navigator.pop(context),
             ),
           ),
-          body: Center(
-            child: InteractiveViewer(
-              panEnabled: true,
-              boundaryMargin: const EdgeInsets.all(20),
-              minScale: 0.8,
-              maxScale: 4.0,
-              child: Image.network(
-                imageUrl,
-                fit: BoxFit.contain,
-                loadingBuilder: (_, child, progress) => progress == null
-                    ? child
-                    : Center(
-                        child: CircularProgressIndicator(
-                          value: progress.expectedTotalBytes != null
-                              ? progress.cumulativeBytesLoaded / progress.expectedTotalBytes!
-                              : null,
-                          color: _purple,
-                        ),
-                      ),
-                errorBuilder: (_, __, ___) => const Center(
-                  child: Text(
-                    'Page image not available.\nMake sure textbooks are indexed.',
-                    style: TextStyle(color: _text2),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          body: _PageImageViewer(imageUrl: imageUrl),
         ),
       ),
     );
@@ -1033,6 +996,146 @@ class _CopyButtonState extends State<_CopyButton> {
           ],
         ),
       ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Zoomable textbook page image.
+//  Pinch zoom alone is unreliable in phone browsers, so this also supports
+//  double-tap to zoom in/out and on-screen +/- buttons. Once zoomed, drag
+//  with one finger to scroll sideways/up/down and read the page.
+// ─────────────────────────────────────────────────────────────────────────────
+class _PageImageViewer extends StatefulWidget {
+  final String imageUrl;
+  const _PageImageViewer({required this.imageUrl});
+
+  @override
+  State<_PageImageViewer> createState() => _PageImageViewerState();
+}
+
+class _PageImageViewerState extends State<_PageImageViewer> {
+  final TransformationController _controller = TransformationController();
+  TapDownDetails? _doubleTapDetails;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _setScale(double newScale, Offset focalPoint) {
+    final clamped = newScale.clamp(1.0, 5.0).toDouble();
+    final oldScale = _controller.value.getMaxScaleOnAxis();
+    final t = _controller.value.getTranslation();
+    // Child point currently under the focal point stays under it.
+    final childX = (focalPoint.dx - t.x) / oldScale;
+    final childY = (focalPoint.dy - t.y) / oldScale;
+    _controller.value = Matrix4.identity()
+      ..translate(focalPoint.dx - childX * clamped,
+          focalPoint.dy - childY * clamped)
+      ..scale(clamped);
+  }
+
+  void _handleDoubleTap() {
+    final scale = _controller.value.getMaxScaleOnAxis();
+    if (scale > 1.01) {
+      _controller.value = Matrix4.identity();
+    } else {
+      final pos = _doubleTapDetails?.localPosition ??
+          Offset(MediaQuery.of(context).size.width / 2,
+              MediaQuery.of(context).size.height / 2);
+      _setScale(2.5, pos);
+    }
+  }
+
+  void _zoomBy(double factor) {
+    final size = MediaQuery.of(context).size;
+    final scale = _controller.value.getMaxScaleOnAxis();
+    _setScale(scale * factor, Offset(size.width / 2, size.height / 2));
+  }
+
+  Widget _zoomButton(IconData icon, VoidCallback onTap) {
+    return Material(
+      color: const Color(0xCC0F0F24),
+      shape: const CircleBorder(
+        side: BorderSide(color: _border),
+      ),
+      child: IconButton(
+        icon: Icon(icon, color: Colors.white, size: 22),
+        onPressed: onTap,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            onDoubleTapDown: (details) => _doubleTapDetails = details,
+            onDoubleTap: _handleDoubleTap,
+            child: InteractiveViewer(
+              transformationController: _controller,
+              panEnabled: true,
+              scaleEnabled: true,
+              minScale: 1.0,
+              maxScale: 5.0,
+              boundaryMargin: const EdgeInsets.all(120),
+              child: SizedBox.expand(
+                child: Image.network(
+                  widget.imageUrl,
+                  fit: BoxFit.contain,
+                  loadingBuilder: (_, child, progress) => progress == null
+                      ? child
+                      : Center(
+                          child: CircularProgressIndicator(
+                            value: progress.expectedTotalBytes != null
+                                ? progress.cumulativeBytesLoaded /
+                                    progress.expectedTotalBytes!
+                                : null,
+                            color: _purple,
+                          ),
+                        ),
+                  errorBuilder: (_, __, ___) => const Center(
+                    child: Text(
+                      'Page image not available.\nMake sure textbooks are indexed.',
+                      style: TextStyle(color: _text2),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          right: 14,
+          bottom: 64,
+          child: Column(
+            children: [
+              _zoomButton(Icons.add, () => _zoomBy(1.4)),
+              const SizedBox(height: 10),
+              _zoomButton(Icons.remove, () => _zoomBy(1 / 1.4)),
+              const SizedBox(height: 10),
+              _zoomButton(Icons.fullscreen_exit,
+                  () => _controller.value = Matrix4.identity()),
+            ],
+          ),
+        ),
+        const Positioned(
+          left: 0,
+          right: 0,
+          bottom: 16,
+          child: Center(
+            child: Text(
+              'Double-tap or pinch to zoom • drag to move',
+              style: TextStyle(color: _text2, fontSize: 12),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
