@@ -972,18 +972,15 @@ class TextbookAiController extends Controller
         }
         if (!$imageBytes) return null;
 
-        $prompt = "You are locating an exercise block on a textbook page image. "
-            . "The exercise is 'Exercise {$exNum}'. Its heading is often a colored box or banner with the text 'Exercise {$exNum}', "
-            . "followed by numbered questions. Find where this exercise's heading and questions are on this page. "
-            . "Cases: (a) The exercise heading is visible on this page: top = vertical fraction of the page height "
-            . "(0 = very top, 1 = very bottom) where the heading starts; bottom = fraction where the exercise questions end, "
-            . "before the next lesson/section heading, or 1.0 if the questions continue beyond this page. "
-            . "(b) No heading, but the top of the page continues exercise questions from the previous page: top = 0.0; "
-            . "bottom = fraction where those questions end, before the next heading. "
-            . "(c) This page contains no part of Exercise {$exNum}: found = false. "
-            . "Important: bottom is the end of the LAST question of the exercise, not the end of the heading. "
-            . "The exercise block usually covers a large part of the page. bottom must be greater than top. "
-            . "Reply with ONLY this JSON, no other text: {\"found\": true, \"top\": 0.10, \"bottom\": 0.42}";
+        $prompt = "Locate the exercise block 'Exercise {$exNum}' on this textbook page image. "
+            . "Its heading is often a colored box or banner with the text 'Exercise {$exNum}', followed by numbered questions. "
+            . "Return the bounding box of the WHOLE exercise block: from the top of the heading to the end of the LAST question, "
+            . "stopping before the next lesson/section heading. "
+            . "If the page top continues exercise questions from the previous page (no heading), the box starts at the very top (ymin = 0) "
+            . "and ends where those questions end. "
+            . "If this page contains no part of Exercise {$exNum}, reply found = false. "
+            . "Coordinates use the 0-1000 scale: box_2d = [ymin, xmin, ymax, xmax]. "
+            . "Reply with ONLY this JSON, no other text: {\"found\": true, \"box_2d\": [100, 0, 420, 1000]}";
 
         try {
             // Same model candidates as AiRouterService::callGemini — the
@@ -1033,8 +1030,20 @@ class TextbookAiController extends Controller
             if (empty($decoded['found'])) {
                 $result = ['found' => false, 'top' => 0.0, 'bottom' => 1.0];
             } else {
-                $top    = max(0.0, min(0.95, (float) ($decoded['top'] ?? 0)));
-                $bottom = max(0.05, min(1.0, (float) ($decoded['bottom'] ?? 1)));
+                if (!empty($decoded['box_2d']) && is_array($decoded['box_2d']) && count($decoded['box_2d']) >= 3) {
+                    // Gemini grounding format: [ymin, xmin, ymax, xmax], 0-1000.
+                    $top    = ((float) $decoded['box_2d'][0]) / 1000.0;
+                    $bottom = ((float) $decoded['box_2d'][2]) / 1000.0;
+                } else {
+                    $top    = (float) ($decoded['top'] ?? 0);
+                    $bottom = (float) ($decoded['bottom'] ?? 1);
+                    if ($top > 1.0 || $bottom > 1.0) { // percent scale
+                        $top /= 100.0;
+                        $bottom /= 100.0;
+                    }
+                }
+                $top    = max(0.0, min(0.95, $top));
+                $bottom = max(0.05, min(1.0, $bottom));
                 if ($bottom < $top) {
                     [$top, $bottom] = [$bottom, $top];
                 }
