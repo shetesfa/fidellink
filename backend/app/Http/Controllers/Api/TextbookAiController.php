@@ -69,6 +69,68 @@ class TextbookAiController extends Controller
             $language = 'am';
         }
 
+        // UI grade/subject selection wins. If the question names a
+        // DIFFERENT grade (or a different subject than the selected chip),
+        // tell the student to select the correct grade/subject first
+        // instead of silently answering from the selected one.
+        $selectedGrade = (int) ($grades[0] ?? 0);
+        $questionGrade = null;
+        if (preg_match('/(?i)grade\s*(\d{1,2})/', $question, $gMatch)
+            || preg_match('/(\d{1,2})\s*(?:ኛ|th|st|nd|rd)?\s*(?:ክፍል|grade)/iu', $question, $gMatch)) {
+            $questionGrade = (int) $gMatch[1];
+        }
+        if ($questionGrade !== null && $selectedGrade > 0
+            && $questionGrade >= 1 && $questionGrade <= 12
+            && $questionGrade !== $selectedGrade) {
+            $msg = $language === 'am'
+                ? "⚠️ ይህ ጥያቄ የ{$questionGrade}ኛ ክፍል ነው፣ አንተ ግን **{$selectedGrade}ኛ ክፍል** መርጠሃል።\n\nእባክህ መጀመሪያ ከላይ **G{$questionGrade}** የሚለውን መርጠህ እንደገና ጠይቅ — ከዚያ ትክክለኛውን መልስ ከ{$questionGrade}ኛ ክፍል መጽሐፍ እሰጥሃለሁ።"
+                : "⚠️ This question is for **Grade {$questionGrade}**, but you selected **Grade {$selectedGrade}**.\n\nPlease select **G{$questionGrade}** at the top first, then ask again — I will answer from the Grade {$questionGrade} textbook.";
+            return response()->json([
+                'success'           => true,
+                'response'          => $msg,
+                'provider'          => 'ፊደልሊንክ AI',
+                'pages'             => [],
+                'grades'            => $grades,
+                'suggested_actions' => ['Explain more', 'Give example', 'Quiz me'],
+            ]);
+        }
+        if (!empty($subjects[0])) {
+            $selectedSubject = strtolower($subjects[0]);
+            $subjectAliases = [
+                'mathematics' => ['mathematics', 'maths'],
+                'biology' => ['biology'],
+                'chemistry' => ['chemistry'],
+                'physics' => ['physics'],
+                'english' => ['english'],
+                'history' => ['history'],
+                'geography' => ['geography'],
+                'economics' => ['economics'],
+                'general science' => ['general science'],
+                'social studies' => ['social studies'],
+            ];
+            $lowerQ = mb_strtolower($question);
+            foreach ($subjectAliases as $key => $aliases) {
+                if ($key === $selectedSubject) continue;
+                foreach ($aliases as $alias) {
+                    if (mb_strpos($lowerQ, $alias) !== false) {
+                        $selName = ucwords($selectedSubject);
+                        $qName = ucwords($key);
+                        $msg = $language === 'am'
+                            ? "⚠️ ይህ ጥያቄ የ**{$qName}** ነው፣ አንተ ግን **{$selName}** መርጠሃል።\n\nእባክህ መጀመሪያ **{$qName}** የሚለውን መርጠህ እንደገና ጠይቅ።"
+                            : "⚠️ This question is about **{$qName}**, but you selected **{$selName}**.\n\nPlease select **{$qName}** at the top first, then ask again.";
+                        return response()->json([
+                            'success'           => true,
+                            'response'          => $msg,
+                            'provider'          => 'ፊደልሊንክ AI',
+                            'pages'             => [],
+                            'grades'            => $grades,
+                            'suggested_actions' => ['Explain more', 'Give example', 'Quiz me'],
+                        ]);
+                    }
+                }
+            }
+        }
+
         // 1. Detect Intent
         $intent = $this->detectIntent($question);
 
