@@ -167,6 +167,28 @@ class TextbookAiController extends Controller
             $pages = $this->searchTextbook($resolvedTopic, $grades, $subjects, $intent, $resolvedTopic, 'or');
         }
 
+        // Amharic question + English-medium book: FTS cannot match.
+        // Ask Gemini for English search keywords, then search again.
+        if (empty($pages) && preg_match('/[\x{1200}-\x{137F}]/u', $question)) {
+            try {
+                $kw = $this->aiRouter->ask(
+                    "Translate this Ethiopian student question into 2-4 English textbook search keywords only, space separated, no explanation: {$question}",
+                    ['language' => 'en', 'skip_ollama' => true]
+                );
+                if (($kw['success'] ?? false) && !str_contains($kw['provider'] ?? '', 'EduLink Educational AI')) {
+                    $keywords = trim(preg_replace('/[^a-zA-Z0-9 ]/', ' ', $kw['response'] ?? ''));
+                    if ($keywords !== '') {
+                        $pages = $this->searchTextbook($keywords, $grades, $subjects, $intent, $resolvedTopic, 'and');
+                        if (empty($pages)) {
+                            $pages = $this->searchTextbook($keywords, $grades, $subjects, $intent, $resolvedTopic, 'or');
+                        }
+                    }
+                }
+            } catch (\Exception $e) {
+                Log::warning('Amharic keyword translation failed: ' . $e->getMessage());
+            }
+        }
+
         if (empty($pages)) {
             return $this->fallbackResponse($question, $grades, $language);
         }
@@ -1324,19 +1346,31 @@ class TextbookAiController extends Controller
     {
         $q = mb_strtolower(trim($question));
 
-        if (str_contains($q, 'quiz') || str_contains($q, 'test me') || str_contains($q, 'practice question')) {
+        if (str_contains($q, 'quiz') || str_contains($q, 'test me') || str_contains($q, 'practice question') || str_contains($q, 'ፈትነኝ')) {
             return 'create_quiz';
+        }
+        if (str_contains($q, 'short note') || str_contains($q, 'note on') || str_contains($q, 'notes on') || str_contains($q, 'ማስታወሻ')) {
+            return 'short_note';
+        }
+        if (str_contains($q, 'difference between') || str_contains($q, 'compare') || str_contains($q, 'ልዩነት')) {
+            return 'compare';
+        }
+        if (str_contains($q, 'formula') || str_contains($q, 'ቀመር')) {
+            return 'formula';
+        }
+        if (str_contains($q, 'define') || str_contains($q, 'definition') || str_contains($q, 'meaning of') || str_contains($q, 'ትርጉም')) {
+            return 'definition';
         }
         if (str_contains($q, 'explain') || str_contains($q, 'tell me more') || str_contains($q, 'details') || str_contains($q, 'deeper') || str_contains($q, 'expand')) {
             return 'explain_more';
         }
-        if (str_contains($q, 'example') || str_contains($q, 'instance') || str_contains($q, 'sample')) {
+        if (str_contains($q, 'example') || str_contains($q, 'instance') || str_contains($q, 'sample') || str_contains($q, 'ምሳሌ')) {
             return 'give_example';
         }
         if ((str_contains($q, 'show') && str_contains($q, 'page')) || str_contains($q, 'view page') || str_contains($q, 'display page')) {
             return 'show_page';
         }
-        if (str_contains($q, 'summarize') || str_contains($q, 'summary') || str_contains($q, 'brief')) {
+        if (str_contains($q, 'summarize') || str_contains($q, 'summary') || str_contains($q, 'brief') || str_contains($q, 'አጠቃልል') || str_contains($q, 'ማጠቃለያ')) {
             return 'summarize';
         }
         if (str_contains($q, 'why') || str_contains($q, 'reason')) {
@@ -1367,6 +1401,14 @@ class TextbookAiController extends Controller
 
         if ($intent === 'new_topic') {
             $searchQuery = $question;
+        } elseif (in_array($intent, ['short_note', 'definition', 'formula', 'compare', 'summarize'], true)) {
+            // "Give me a short note on the cell" -> search "cell"
+            $topic = preg_replace('/(?i)\b(give|me|a|an|the|short|note|notes|on|about|define|definition|meaning|of|what|is|formula|for|difference|between|and|compare|comparing|summarize|summary|please)\b/', ' ', $question);
+            $topic = trim(preg_replace('/\s+/', ' ', $topic), " ?.፣");
+            $searchQuery = $topic !== '' ? $topic : $question;
+            if ($resolvedTopic === '') {
+                $resolvedTopic = $searchQuery;
+            }
         } else {
             $keywords = [];
             if (!empty($resolvedTopic)) {
@@ -1410,6 +1452,11 @@ class TextbookAiController extends Controller
             'give_example' => "The student asked for EXAMPLES regarding '{$resolvedTopic}'. Provide AT LEAST 2 distinct, concrete worked examples directly from the textbook pages above (e.g. Example 1 and Example 2), citing each page number clearly.",
             'create_quiz'  => "The student typed 'Quiz me'. Generate 3 practice quiz questions (MCQ + Short Answer) directly grounded in the textbook sources below, including an Answer Key with page citations.",
             'show_page'    => "The student asked to see the page. Direct them to the page number and summarize what is on that page.",
+            'short_note'   => "The student wants a SHORT NOTE on '{$resolvedTopic}' for revision. Give compact bullet-point notes: key definition, main points, important terms/formulas, one example. Keep it short enough to copy into a notebook. Cite page numbers.",
+            'definition'   => "The student wants a DEFINITION of '{$resolvedTopic}'. Give the textbook definition first (quote or close paraphrase with page citation), then a simple explanation and one example.",
+            'formula'      => "The student wants a FORMULA related to '{$resolvedTopic}'. Give the formula clearly, define every symbol, and show one worked example from the textbook pages with page citation. If the formula is not in the sources, say so plainly.",
+            'compare'      => "The student wants a COMPARISON: '{$question}'. Present similarities and differences in a clear table or paired bullet points, grounded only in the textbook sources, with page citations.",
+            'summarize'    => "The student wants a SUMMARY of '{$resolvedTopic}'. Summarize the main ideas from the textbook pages in order, short and clear, with page citations.",
             default        => "Automatically detect the topic or exercise in the student's question. Provide a thorough, step-by-step explanation grounded in the textbook pages above, include any worked examples or exercise solutions found on those pages, and cite each page number clearly.",
         };
 
