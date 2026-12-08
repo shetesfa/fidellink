@@ -59,16 +59,7 @@ class TextbookAiController extends Controller
         ]);
 
         $question = trim($request->input('question'));
-        $grades   = $request->input('grades');    // e.g. [9]
-        // A grade named in the question ("grade 8", "8ኛ ክፍል") wins over
-        // the UI grade selection for every search path.
-        if (preg_match('/(?i)grade\s*(\d{1,2})/', $question, $gMatch)
-            || preg_match('/(\d{1,2})\s*(?:ኛ|th|st|nd|rd)?\s*(?:ክፍል|grade)/iu', $question, $gMatch)) {
-            $parsedGrade = (int) $gMatch[1];
-            if ($parsedGrade >= 1 && $parsedGrade <= 12) {
-                $grades = [$parsedGrade];
-            }
-        }
+        $grades   = $request->input('grades');    // e.g. [9] — UI selection wins
         $subjects = $request->input('subjects', []); // e.g. ['Biology']
         $language = $request->input('language', 'en');
         $history  = $request->input('history', []);
@@ -680,17 +671,9 @@ class TextbookAiController extends Controller
     {
         $isAmharic = ($language === 'am' || preg_match('/[\x{1200}-\x{137F}]/u', $question));
 
-        // 1. Grade: the question text wins over the UI grade selection.
-        //    ("...exercise 3.2 maths grade 8" while G9 is selected must
-        //    answer from the Grade 8 book, not Grade 9.)
+        // 1. Grade: UI selection only (Tesfa's decision). A grade named in
+        //    the question text does NOT override the selected grade chip.
         $gradeNum = (int) ($grades[0] ?? 9);
-        if (preg_match('/(?i)grade\s*(\d{1,2})/', $question, $gMatch)
-            || preg_match('/(\d{1,2})\s*(?:ኛ|th|st|nd|rd)?\s*(?:ክፍል|grade)/iu', $question, $gMatch)) {
-            $parsed = (int) $gMatch[1];
-            if ($parsed >= 1 && $parsed <= 12) {
-                $gradeNum = $parsed;
-            }
-        }
 
         // 2. Exercise number (e.g. 3.2); unit derives from it when absent.
         if (!preg_match('/(?i)exercise\s*([\d]+\.[\d]+|[\d]+)/', $question, $exMatch)) {
@@ -716,17 +699,20 @@ class TextbookAiController extends Controller
             'general science' => ['general science', 'አጠቃላይ ሳይንስ'],
             'social studies' => ['social studies', 'ማህበራዊ'], 
         ];
-        $lowerQ = mb_strtolower($question);
-        foreach ($subjectMap as $key => $aliases) {
-            foreach ($aliases as $alias) {
-                if (mb_strpos($lowerQ, $alias) !== false) {
-                    $subjectKey = $key;
-                    break 2;
+        if (!empty($subjects[0])) {
+            // UI subject chip selected: it wins.
+            $subjectKey = strtolower($subjects[0]);
+        } else {
+            // "All" subjects: detect from the question text.
+            $lowerQ = mb_strtolower($question);
+            foreach ($subjectMap as $key => $aliases) {
+                foreach ($aliases as $alias) {
+                    if (mb_strpos($lowerQ, $alias) !== false) {
+                        $subjectKey = $key;
+                        break 2;
+                    }
                 }
             }
-        }
-        if ($subjectKey === null && !empty($subjects[0])) {
-            $subjectKey = strtolower($subjects[0]);
         }
         $subjectKey = $subjectKey ?? 'mathematics';
         $subjectName = ucwords(str_replace('_', ' ', $subjectKey));
