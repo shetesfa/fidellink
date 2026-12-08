@@ -147,13 +147,11 @@ class TextbookAiController extends Controller
             }
         }
 
-        // 3. Search the textbook database:
-        //    (a) Exact phrase in selected grades -> (b) Exact phrase across grades 1-12 -> (c) AND in selected grades -> (d) OR fallback
+        // 3. Search ONLY the selected grade (Tesfa's rule: UI grade wins).
+        //    phrase -> AND -> OR -> topic, all inside the selected grade.
+        //    No cross-grade fallback: another grade's pages must never
+        //    answer a question asked for the selected grade.
         $pages = $this->searchTextbook($searchQuery, $grades, $subjects, $intent, $resolvedTopic, 'phrase');
-
-        if (empty($pages) && count($grades) < 12) {
-            $pages = $this->searchTextbook($searchQuery, range(1, 12), $subjects, $intent, $resolvedTopic, 'phrase');
-        }
 
         if (empty($pages)) {
             $pages = $this->searchTextbook($searchQuery, $grades, $subjects, $intent, $resolvedTopic, 'and');
@@ -167,11 +165,6 @@ class TextbookAiController extends Controller
         // If no pages match the search query, fallback to searching just the resolved topic
         if (empty($pages) && !empty($resolvedTopic) && $searchQuery !== $resolvedTopic) {
             $pages = $this->searchTextbook($resolvedTopic, $grades, $subjects, $intent, $resolvedTopic, 'or');
-        }
-
-        // Cross-grade broad fallback
-        if (empty($pages) && count($grades) < 12) {
-            $pages = $this->searchTextbook($searchQuery, range(1, 12), $subjects, $intent, $resolvedTopic, 'or');
         }
 
         if (empty($pages)) {
@@ -1498,8 +1491,10 @@ PROMPT;
             'printed_page_number' => ($p['page_number'] >= 12) ? ($p['page_number'] - 11) : $p['page_number'],
             'chapter'             => $p['chapter'],
             'preview'             => $p['content_preview'],
-            'has_image'           => !empty($p['image_path']),
-            'image_url'           => !empty($p['image_path'])
+            // Grade 11/12 page images not uploaded yet (expected Dec 9):
+            // never promise an image that would 404.
+            'has_image'           => !empty($p['image_path']) && (int) $p['grade'] <= 10,
+            'image_url'           => (!empty($p['image_path']) && (int) $p['grade'] <= 10)
                 ? url("/api/ai/textbook/page-image/{$p['grade']}/{$p['subject']}/{$p['page_number']}")
                 : null,
         ], $pages);
