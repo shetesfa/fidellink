@@ -963,6 +963,8 @@ class TextbookAiController extends Controller
                 );
                 if ($resp->successful()) {
                     $imageBytes = $resp->body();
+                } else {
+                    Log::warning("Exercise crop image HTTP {$resp->status()}: {$imagePath}");
                 }
             } catch (\Throwable $e) {
                 Log::warning('Exercise crop image download failed: ' . $e->getMessage());
@@ -979,13 +981,15 @@ class TextbookAiController extends Controller
             . "(b) No heading, but the top of the page continues exercise questions from the previous page: top = 0.0; "
             . "bottom = fraction where those questions end, before the next heading. "
             . "(c) This page contains no part of Exercise {$exNum}: found = false. "
+            . "Important: bottom is the end of the LAST question of the exercise, not the end of the heading. "
+            . "The exercise block usually covers a large part of the page. bottom must be greater than top. "
             . "Reply with ONLY this JSON, no other text: {\"found\": true, \"top\": 0.10, \"bottom\": 0.42}";
 
         try {
             // Same model candidates as AiRouterService::callGemini — the
             // configured model name alone may not resolve.
             $primary = config('services.gemini.model', 'gemini-3.8-flash');
-            $candidates = array_values(array_unique(['gemini-flash-lite-latest', $primary]));
+            $candidates = array_values(array_unique(['gemini-flash-latest', 'gemini-flash-lite-latest', $primary]));
             $response = null;
             foreach ($candidates as $model) {
                 $response = Http::withHeaders([
@@ -1024,15 +1028,23 @@ class TextbookAiController extends Controller
                 Log::warning('Exercise crop vision unparseable reply: ' . substr($rawText, 0, 200));
                 return null;
             }
+            Log::info("Exercise crop raw: grade={$grade} subject={$subject} ex={$exNum} page={$page} reply="
+                . substr(json_encode($decoded), 0, 160));
             if (empty($decoded['found'])) {
                 $result = ['found' => false, 'top' => 0.0, 'bottom' => 1.0];
             } else {
                 $top    = max(0.0, min(0.95, (float) ($decoded['top'] ?? 0)));
                 $bottom = max(0.05, min(1.0, (float) ($decoded['bottom'] ?? 1)));
+                if ($bottom < $top) {
+                    [$top, $bottom] = [$bottom, $top];
+                }
                 // Small safety margins so nothing is cut off.
                 $top    = max(0.0, $top - 0.02);
                 $bottom = min(1.0, $bottom + 0.02);
-                if ($bottom - $top < 0.05) return null;
+                if ($bottom - $top < 0.05) {
+                    Log::warning("Exercise crop band too thin: top={$top} bottom={$bottom}");
+                    return null;
+                }
                 $result = ['found' => true, 'top' => round($top, 3), 'bottom' => round($bottom, 3)];
             }
             Log::info("Exercise crop located: grade={$grade} subject={$subject} ex={$exNum} page={$page} found="
