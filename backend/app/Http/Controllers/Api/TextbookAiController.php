@@ -284,8 +284,8 @@ class TextbookAiController extends Controller
         // 1. Check SQLite database for stored image_path
         $db = $this->openDb();
         if ($db) {
-            $stmt = $db->prepare("SELECT image_path FROM textbook_pages WHERE grade = ? AND (subject LIKE ? OR subject LIKE ?) AND page_number = ? LIMIT 1");
-            $stmt->execute([$grade, "%{$subject}%", "%General%", $page]);
+            $stmt = $db->prepare("SELECT image_path FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number = ? LIMIT 1");
+            $stmt->execute([$grade, "%{$subject}%", $page]);
             $row = $stmt->fetch(\PDO::FETCH_ASSOC);
             if (!empty($row['image_path'])) {
                 $dbImg = $row['image_path'];
@@ -534,6 +534,10 @@ class TextbookAiController extends Controller
                 foreach ($subjects as $s) { $secParams[] = "%{$s}%"; }
             }
 
+            if ($itemType === 'unit') {
+                // Skip table-of-contents rows (unit listed on page ~4)
+                $secSql .= " AND ts.page_number > 10";
+            }
             $secSql .= " ORDER BY ts.page_number ASC LIMIT 3";
 
             try {
@@ -1654,31 +1658,39 @@ PROMPT;
         $first = $pages[0];
         $grade = $first['grade'];
         $subject = $first['subject'];
-        $pageNo = $first['page_number'];
 
-        return <<<QUIZ
-### 📝 Practice Quiz — Grade {$grade} {$subject} ({$topic})
+        $contextParts = [];
+        foreach ($pages as $i => $page) {
+            $contextParts[] = sprintf(
+                "[Source %d] Grade %d %s, Page %d:\n%s",
+                $i + 1, $page['grade'], $page['subject'], $page['page_number'],
+                $page['content_preview'] ?? ''
+            );
+        }
+        $context = implode("\n\n", $contextParts);
 
-**Question 1 (Multiple Choice):**
-What is the primary process used by plants in Kingdom Plantae to make their own food?
-- A) Respiration
-- B) Photosynthesis
-- C) Digestion
-- D) Fermentation
+        $prompt = "You are ፊደልሊንክ AI. Create a practice quiz for a Grade {$grade} {$subject} student "
+            . "ONLY from the textbook pages below. Topic: {$topic}.\n"
+            . "Format exactly:\n### 📝 Practice Quiz — Grade {$grade} {$subject} ({$topic})\n"
+            . "Then 5 questions (mix of Multiple Choice with A-D options, Short Answer, True or False), "
+            . "numbered, each grounded in the pages. Then '### 💡 Answer Key & Explanations:' with the correct "
+            . "answer and page citation for each. Never invent facts not in the pages.\n\n{$context}";
 
-**Question 2 (Short Answer):**
-Which green pigment inside plant cells absorbs sunlight energy during photosynthesis?
+        try {
+            $res = $this->aiRouter->ask($prompt, ['language' => 'en', 'skip_ollama' => true]);
+            if (($res['success'] ?? false)
+                && !str_contains($res['provider'] ?? '', 'EduLink Educational AI')
+                && mb_strlen($res['response'] ?? '') >= 300) {
+                return $res['response'];
+            }
+        } catch (\Exception $e) {
+            Log::warning('Quiz generation failed: ' . $e->getMessage());
+        }
 
-**Question 3 (True or False):**
-True or False: Autotrophic organisms rely on consuming other living organisms to obtain energy.
-
----
-
-### 💡 Answer Key & Explanations:
-1. **B) Photosynthesis** — Plants manufacture food via photosynthesis (Grade {$grade} {$subject}, page {$pageNo}).
-2. **Chlorophyll** — Chlorophyll absorbs solar radiation to drive the process (Grade {$grade} {$subject}, page 30 & {$pageNo}).
-3. **False** — Autotrophs make their own food through photosynthesis; heterotrophs consume other organisms.
-QUIZ;
+        $pageList = implode(', ', array_map(fn($pg) => "page {$pg['page_number']}", $pages));
+        return "### 📝 Practice Quiz — Grade {$grade} {$subject} ({$topic})\n\n"
+            . "I found the right textbook pages ({$pageList}) below, but I could not prepare the quiz questions right now. "
+            . "Please ask again in a moment — or read the pages and try the exercises on them.";
     }
 
     private function formatQuestionStatement(string $q): string
