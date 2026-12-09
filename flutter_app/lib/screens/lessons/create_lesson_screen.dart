@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:dio/dio.dart';
@@ -32,7 +33,7 @@ class _CreateLessonScreenState extends State<CreateLessonScreen> {
   }
 
   Future<void> _pickFiles() async {
-    final result = await FilePicker.platform.pickFiles(allowMultiple: true);
+    final result = await FilePicker.platform.pickFiles(allowMultiple: true, withData: kIsWeb);
     if (result != null) {
       setState(() {
         // Add without duplicates by name
@@ -90,11 +91,15 @@ class _CreateLessonScreenState extends State<CreateLessonScreen> {
     if (_attachedFiles.isNotEmpty) {
       final multiFiles = <MultipartFile>[];
       for (final f in _attachedFiles) {
-        if (f.path != null) {
+        if (f.bytes != null) {
+          multiFiles.add(MultipartFile.fromBytes(f.bytes!, filename: f.name));
+        } else if (f.path != null) {
           multiFiles.add(await MultipartFile.fromFile(f.path!, filename: f.name));
         }
       }
-      formMap['attachments[]'] = multiFiles;
+      if (multiFiles.isNotEmpty) {
+        formMap['attachments[]'] = multiFiles;
+      }
     }
 
     final result = await _api.safeCall(() => _api.dio.post(

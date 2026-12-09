@@ -25,7 +25,7 @@ use App\Http\Controllers\Api\TextbookAiController;
 Route::get('/', function () {
     return response()->json([
         'status' => 'ok',
-        'message' => 'EduLink API is running',
+        'message' => 'FidelLink API is running',
         'version' => '1.0.0'
     ]);
 });
@@ -42,13 +42,16 @@ Route::prefix('ai/textbook')->group(function () {
 });
 Route::get('/ai/textbook/page-image/{grade}/{subject}/{page}', [TextbookAiController::class, 'pageImage']);
 
-// Grade Pack Offline Routes
+// Grade Pack Offline Routes (public read-only; mutations require super_admin)
 Route::prefix('grade-packs')->group(function () {
-    Route::post('/import',                       [GradePackController::class, 'import']);
     Route::get('/',                              [GradePackController::class, 'index']);
     Route::get('/search',                        [GradePackController::class, 'search']);
     Route::get('/{grade}/{subject}/units',       [GradePackController::class, 'subjectUnits']);
     Route::get('/{grade}/{subject}/unit/{unit}', [GradePackController::class, 'unitContent']);
+});
+
+Route::prefix('grade-packs')->middleware(['auth:sanctum', 'active.user', 'role:super_admin'])->group(function () {
+    Route::post('/import',                       [GradePackController::class, 'import']);
     Route::delete('/{pack_id}',                  [GradePackController::class, 'destroy']);
 });
 
@@ -75,6 +78,7 @@ Route::prefix('auth')->group(function () {
 
     Route::get('/google', [GoogleAuthController::class, 'redirect']);
     Route::get('/google/callback', [GoogleAuthController::class, 'callback']);
+    Route::post('/google/exchange', [GoogleAuthController::class, 'exchange'])->middleware('throttle:10,1');
     Route::post('/google/mobile', [GoogleAuthController::class, 'mobileCallback']);
 
     // Authenticated
@@ -216,6 +220,7 @@ Route::middleware(['auth:sanctum', 'active.user'])->group(function () {
 
     // STAGE 11: Admin Tools
     Route::prefix('admin')->middleware('role:school_admin,super_admin')->group(function () {
+        Route::get('/stats', [AdminController::class, 'stats']);
         Route::get('/users', [AdminController::class, 'users']);
         Route::post('/users/{user}/toggle-active', [AdminController::class, 'toggleActive']);
         Route::put('/users/{user}/role', [AdminController::class, 'changeRole']);

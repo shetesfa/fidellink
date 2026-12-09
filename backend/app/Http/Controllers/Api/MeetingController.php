@@ -78,6 +78,8 @@ class MeetingController extends Controller
      */
     public function show(Request $request, VideoMeeting $meeting)
     {
+        $this->authorizeMeetingAccess($request, $meeting);
+
         return response()->json(['success' => true, 'data' => ['meeting' => $meeting->load('host', 'schoolClass')]]);
     }
 
@@ -119,10 +121,8 @@ class MeetingController extends Controller
             return response()->json(['success' => false, 'message' => 'This meeting has already ended.'], 422);
         }
 
-        // If class-linked, only members/teacher of that class may join
-        if ($meeting->class_id) {
-            Gate::forUser($request->user())->authorize('view', $meeting->schoolClass);
-        }
+        // Only host or members/teacher of the linked class may join
+        $this->authorizeMeetingAccess($request, $meeting);
 
         $joinInfo = $this->meetingService->buildJoinInfo($meeting, $request->user());
         $meeting->increment('participant_count');
@@ -142,5 +142,21 @@ class MeetingController extends Controller
         $meeting->delete();
 
         return response()->json(['success' => true, 'message' => 'Meeting deleted.']);
+    }
+
+    private function authorizeMeetingAccess(Request $request, VideoMeeting $meeting): void
+    {
+        $user = $request->user();
+
+        if ($meeting->host_id === $user->id) {
+            return;
+        }
+
+        if ($meeting->class_id) {
+            Gate::forUser($user)->authorize('view', $meeting->schoolClass);
+            return;
+        }
+
+        abort(403, 'You do not have access to this meeting.');
     }
 }

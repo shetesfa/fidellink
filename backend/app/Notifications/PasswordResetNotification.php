@@ -20,7 +20,7 @@ class PasswordResetNotification extends Notification
     public function toMail(object $notifiable): MailMessage
     {
         return (new MailMessage)
-            ->subject('Reset your EduLink password')
+            ->subject('Reset your FidelLink password')
             ->greeting("Hello {$notifiable->first_name},")
             ->line('Use the code below to reset your password.')
             ->line("Your reset code: {$this->token}")

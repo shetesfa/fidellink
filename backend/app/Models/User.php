@@ -15,7 +15,7 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     protected $fillable = [
-        'school_id', 'role_id', 'first_name', 'last_name', 'username',
+        'school_id', 'role_id', 'role_selected_at', 'first_name', 'last_name', 'username',
         'email', 'password', 'google_id', 'profile_photo', 'cover_photo',
         'bio', 'grade', 'education_level', 'department', 'phone', 'date_of_birth', 'gender', 'is_active',
     ];
@@ -27,6 +27,7 @@ class User extends Authenticatable
 
     protected $casts = [
         'email_verified_at' => 'datetime',
+        'role_selected_at' => 'datetime',
         'password' => 'hashed',
         'is_active' => 'boolean',
         'is_online' => 'boolean',
@@ -113,7 +114,7 @@ class User extends Authenticatable
         if (!$this->otp_last_sent_at) {
             return true;
         }
-        return Carbon::now()->diffInSeconds($this->otp_last_sent_at) >= $cooldownSeconds;
+        return $this->otp_last_sent_at->diffInSeconds(now()) >= $cooldownSeconds;
     }
 
     public function verifyOtp(string $plainOtp): bool

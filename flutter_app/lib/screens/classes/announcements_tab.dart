@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/string_helpers.dart';
 import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../providers/auth_provider.dart';
@@ -254,7 +255,7 @@ class _AnnouncementsTabState extends State<AnnouncementsTab> {
                                 radius: 10,
                                 backgroundColor: const Color(0xFF7C3AED).withValues(alpha: 0.15),
                                 child: Text(
-                                  author?['first_name']?.substring(0, 1)?.toUpperCase() ?? 'T',
+                                  safeInitial(author?['first_name'], 'T'),
                                   style: const TextStyle(fontSize: 9, color: Color(0xFF7C3AED), fontWeight: FontWeight.bold),
                                 ),
                               ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../core/string_helpers.dart';
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
@@ -78,7 +79,7 @@ class _SearchScreenState extends State<SearchScreen> {
             leading: CircleAvatar(
               backgroundImage: hasPhoto ? NetworkImage(p['profile_photo']) : null,
               child: hasPhoto ? null : Text(
-                '${p['first_name']?[0] ?? '?'}',
+                safeInitial(p['first_name'], '?'),
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),

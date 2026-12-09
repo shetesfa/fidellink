@@ -3,12 +3,18 @@ import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../core/route_observer.dart';
 import '../../providers/auth_provider.dart';
+import '../../l10n/app_localizations.dart';
 import '../../providers/settings_provider.dart';
 import '../ai/ai_screen.dart';
 import '../classes/classes_list_screen.dart';
 import '../classes/create_class_dialog.dart';
 import '../labs/labs_list_screen.dart';
 import '../assignments/assignments_tab.dart';
+import '../notifications/notifications_screen.dart';
+import '../search/search_screen.dart';
+import '../meetings/meetings_screen.dart';
+import '../study_rooms/study_rooms_screen.dart';
+import '../grade_pack/grade_pack_screen.dart';
 
 
 // Brand colors matching the web app
@@ -136,7 +142,8 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
 
   Widget _buildSliverAppBar(user) {
     final hour = DateTime.now().hour;
-    final greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    final l10n = AppLocalizations.of(context)!;
+    final greeting = hour < 12 ? l10n.goodMorning : hour < 17 ? l10n.goodAfternoon : l10n.goodEvening;
     final emoji = hour < 12 ? '☀️' : hour < 17 ? '👋' : '🌙';
 
     return SliverAppBar(
@@ -160,12 +167,12 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
                           color: Colors.white.withValues(alpha: 0.2),
                           borderRadius: BorderRadius.circular(20),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text('🎓', style: TextStyle(fontSize: 14)),
-                            SizedBox(width: 4),
-                            Text('EduLink', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                            const Text('🎓', style: TextStyle(fontSize: 14)),
+                            const SizedBox(width: 4),
+                            Text(l10n.appName, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
                           ],
                         ),
                       ),
@@ -198,7 +205,24 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
                       ),
                       const SizedBox(width: 8),
                       GestureDetector(
-                        onTap: () {},
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const SearchScreen()),
+                        ),
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.2),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.search, color: Colors.white, size: 18),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+                        ),
                         child: Container(
                           width: 36,
                           height: 36,
@@ -275,6 +299,8 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
       const SizedBox(height: 12),
       // 3D Interactive Science Labs Banner
       _build3DLabsBanner(),
+      const SizedBox(height: 12),
+      _buildQuickShortcuts(),
       const SizedBox(height: 20),
       // Due Soon + Continue Learning in a row
       if (isDesktop)
@@ -508,11 +534,48 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
     );
   }
 
+    Widget _buildQuickShortcuts() {
+    final l10n = AppLocalizations.of(context)!;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        ActionChip(
+          avatar: const Icon(Icons.video_call_outlined, size: 18, color: EduColors.brand600),
+          label: Text(l10n.meetings),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MeetingsScreen())),
+        ),
+        ActionChip(
+          avatar: const Icon(Icons.groups_2_outlined, size: 18, color: EduColors.colorBlue),
+          label: Text(l10n.studyRooms),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StudyRoomsScreen())),
+        ),
+        ActionChip(
+          avatar: const Icon(Icons.inventory_2_outlined, size: 18, color: EduColors.colorGreen),
+          label: Text(l10n.gradePacks),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const GradePackScreen())),
+        ),
+      ],
+    );
+  }
+
   Widget _buildWeeklyActivity() {
+    final l10n = AppLocalizations.of(context)!;
     final days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
     final activity = (_data?['activity'] as List? ?? []);
+    if (activity.isEmpty) {
+      return _SectionCard(
+        title: l10n.thisWeek,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          child: Center(
+            child: Text(l10n.noActivityYet, style: const TextStyle(color: EduColors.textMuted, fontSize: 12)),
+          ),
+        ),
+      );
+    }
     return _SectionCard(
-      title: 'This Week',
+      title: l10n.thisWeek,
       child: Column(
         children: [
           const SizedBox(height: 8),
@@ -520,7 +583,7 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             crossAxisAlignment: CrossAxisAlignment.end,
             children: List.generate(7, (i) {
-              final val = i < activity.length ? (activity[i]['lessons'] as num?)?.toDouble() ?? 0.0 : (i * 1.1 % 4);
+              final val = i < activity.length ? (activity[i]['lessons'] as num?)?.toDouble() ?? 0.0 : 0.0;
               const maxVal = 5.0;
               final height = (val / maxVal * 60).clamp(4.0, 60.0);
               final isToday = i == DateTime.now().weekday - 1;

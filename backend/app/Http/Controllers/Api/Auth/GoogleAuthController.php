@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\UserSetting;
 use App\Models\Role;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Laravel\Socialite\Facades\Socialite;
@@ -30,7 +31,7 @@ class GoogleAuthController extends Controller
     /**
      * GET /api/auth/google/callback
      * Handles the return trip from Google, creates/logs in the user,
-     * and issues a Sanctum token.
+     * and issues a short-lived one-time code for token exchange.
      */
     public function callback(Request $request)
     {
@@ -76,47 +77,69 @@ class GoogleAuthController extends Controller
             ], 403);
         }
 
-        $token = $user->createToken('edulink-auth')->plainTextToken;
+        $token = $user->createToken('fidellink-auth')->plainTextToken;
         $user->update(['is_online' => true, 'last_seen' => now()]);
+        $userPayload = $user->load('role', 'settings');
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
                 'message' => 'Logged in with Google successfully.',
-                'data' => ['user' => $user->load('role', 'settings'), 'token' => $token],
+                'data' => ['user' => $userPayload, 'token' => $token],
             ]);
         }
 
-        $userData = json_encode($user->load('role', 'settings'));
-        $tokenJson = json_encode($token);
+        $code = Str::random(64);
+        Cache::put("google_oauth_code:{$code}", [
+            'token' => $token,
+            'user' => $userPayload,
+        ], now()->addMinutes(2));
+
+        $jsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP;
         $frontendUrl = rtrim((string) env('FRONTEND_URL', 'https://shetesfa.github.io/fidellink'), '/');
-        $redirectUrl = $frontendUrl . '/?token=' . urlencode($token) . '&user=' . urlencode($userData);
+        $redirectUrlJson = json_encode($frontendUrl . '/?code=' . urlencode($code), $jsonFlags);
 
         return response("
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Logging in to EduLink...</title>
+    <title>Logging in to FidelLink...</title>
     <meta charset='utf-8'>
 </head>
 <body style='font-family: sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; background: #0F172A; color: white;'>
     <div style='text-align: center;'>
-        <h2>✨ Logged in with Google Successfully!</h2>
-        <p>Redirecting to EduLink Desktop App...</p>
+        <h2>Logged in with Google Successfully!</h2>
+        <p>Redirecting to FidelLink...</p>
     </div>
     <script>
-        const token = {$tokenJson};
-        const user = {$userData};
-        
-        localStorage.setItem('edulink_auth_token', token);
-        localStorage.setItem('flutter.edulink_auth_token', token);
-        localStorage.setItem('current_user', JSON.stringify(user));
-
-        window.location.href = '{$redirectUrl}';
+        window.location.href = {$redirectUrlJson};
     </script>
 </body>
 </html>
 ", 200, ['Content-Type' => 'text/html']);
+    }
+
+    /**
+     * POST /api/auth/google/exchange
+     * Exchanges a short-lived one-time OAuth code for the Sanctum token and user.
+     */
+    public function exchange(Request $request)
+    {
+        $data = $request->validate(['code' => ['required', 'string']]);
+        $payload = Cache::pull("google_oauth_code:{$data['code']}");
+
+        if (!$payload) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid or expired sign-in code.',
+            ], 401);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Logged in with Google successfully.',
+            'data' => $payload,
+        ]);
     }
 
     /**
@@ -186,7 +209,7 @@ class GoogleAuthController extends Controller
             return response()->json(['success' => false, 'message' => 'This account has been deactivated.'], 403);
         }
 
-        $token = $user->createToken('edulink-mobile')->plainTextToken;
+        $token = $user->createToken('fidellink-mobile')->plainTextToken;
         $user->update(['is_online' => true, 'last_seen' => now()]);
 
         return response()->json([
@@ -204,7 +227,7 @@ class GoogleAuthController extends Controller
 
     /**
      * Generate a unique username from an email address.
-     * e.g. john.doe@gmail.com → johndoe, johndoe2, johndoe3, ...
+     * e.g. john.doe@gmail.com -> johndoe, johndoe2, johndoe3, ...
      */
     private function generateUsername(string $email): string
     {

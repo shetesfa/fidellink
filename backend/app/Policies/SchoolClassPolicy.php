@@ -9,8 +9,12 @@ class SchoolClassPolicy
 {
     public function manage(User $user, SchoolClass $class): bool
     {
-        if (in_array($user->role->name, ['school_admin', 'super_admin'])) {
+        if ($user->role->name === 'super_admin') {
             return true;
+        }
+
+        if ($user->role->name === 'school_admin') {
+            return $user->school_id !== null && $user->school_id === $class->school_id;
         }
 
         return $user->id === $class->teacher_id;
@@ -22,6 +26,9 @@ class SchoolClassPolicy
             return true;
         }
 
-        return $class->enrollments()->where('student_id', $user->id)->exists();
+        return $class->enrollments()
+            ->where('student_id', $user->id)
+            ->where('is_banned', false)
+            ->exists();
     }
 }

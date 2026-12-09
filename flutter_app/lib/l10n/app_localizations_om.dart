@@ -9,7 +9,7 @@ class AppLocalizationsOm extends AppLocalizations {
   AppLocalizationsOm([String locale = 'om']) : super(locale);
 
   @override
-  String get appName => 'EduLink';
+  String get appName => 'FidelLink';
 
   @override
   String get login => 'Seeni';
@@ -248,4 +248,85 @@ class AppLocalizationsOm extends AppLocalizations {
 
   @override
   String get close => 'Cufi';
+
+  @override
+  String get study => 'Qo\'annoo';
+
+  @override
+  String get packs => 'Paakii';
+
+  @override
+  String get ai => 'AI';
+
+  @override
+  String get studyRooms => 'Kutaalee Qo\'annoo';
+
+  @override
+  String get gradePacks => 'Paakiiwwan Intarneeta Malee';
+
+  @override
+  String get aiTutor => 'Barsiisaa AI';
+
+  @override
+  String get analytics => 'Xiinxala';
+
+  @override
+  String get groupAssignments => 'Hojii Garee';
+
+  @override
+  String get goodMorning => 'Akkam bultan';
+
+  @override
+  String get goodAfternoon => 'Akkam ooltan';
+
+  @override
+  String get goodEvening => 'Akkam galgalaa';
+
+  @override
+  String get classesJoined => 'Kutaalee Seename';
+
+  @override
+  String get lessonsViewedLabel => 'Barnoota Ilaalame';
+
+  @override
+  String get assignmentsDone => 'Hojii Manaa Hojjetame';
+
+  @override
+  String get quizAverage => 'Giddugaleessa Qormaataa';
+
+  @override
+  String get continueLearning => 'Barachuu Itti Fufi';
+
+  @override
+  String get thisWeek => 'Torban Kana';
+
+  @override
+  String get recentNotifications => 'Beeksisawwan Dhiyoo';
+
+  @override
+  String get allClasses => 'Kutaalee Hunda';
+
+  @override
+  String get browseClasses => 'Kutaalee Ilaali';
+
+  @override
+  String get retry => 'Irra Deebi\'ii Yaali';
+
+  @override
+  String get profile => 'Profaayilii';
+
+  @override
+  String get editProfile => 'Profaayilii Gulaali';
+
+  @override
+  String get changePhoto => 'Suuraa Jijjiiri';
+
+  @override
+  String get ethiopianCalendar => 'Kaaleendarii Itoophiyaa';
+
+  @override
+  String get about => 'Waa\'ee';
+
+  @override
+  String get noActivityYet => 'Torban kana sochiin hin galmoofne';
 }

@@ -101,6 +101,13 @@ class RealtimeService {
     });
   }
 
+  Future<void> unsubscribe(String channelName) async {
+    _messageHandlers.remove(channelName);
+    if (_connected) {
+      _send({'event': 'pusher:unsubscribe', 'data': {'channel': channelName}});
+    }
+  }
+
   Future<void> disconnect() async {
     _messageHandlers.clear();
     _socketId = null;

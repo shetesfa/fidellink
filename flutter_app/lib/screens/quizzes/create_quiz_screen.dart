@@ -12,47 +12,56 @@ class CreateQuizScreen extends StatefulWidget {
   State<CreateQuizScreen> createState() => _CreateQuizScreenState();
 }
 
+class _QuestionDraft {
+  final Key key = UniqueKey();
+  final TextEditingController questionController = TextEditingController();
+  final List<TextEditingController> optionControllers =
+      List.generate(4, (_) => TextEditingController());
+  String questionType = 'multiple_choice';
+  String correctAnswer = '';
+
+  void dispose() {
+    questionController.dispose();
+    for (final c in optionControllers) {
+      c.dispose();
+    }
+  }
+}
+
 class _CreateQuizScreenState extends State<CreateQuizScreen> {
   final _api = ApiClient();
   final _titleController = TextEditingController();
   final _timeLimitController = TextEditingController(text: '30');
-  final List<Map<String, dynamic>> _questions = [];
+  final List<_QuestionDraft> _questions = [];
   bool _isLoading = false;
 
   @override
   void dispose() {
     _titleController.dispose();
     _timeLimitController.dispose();
+    for (final q in _questions) {
+      q.dispose();
+    }
     super.dispose();
   }
 
   void _addQuestion() {
     setState(() {
-      _questions.add({
-        'question_text': '',
-        'question_type': 'multiple_choice',
-        'options': ['', '', '', ''],
-        'correct_answer': '',
-      });
+      _questions.add(_QuestionDraft());
     });
   }
 
   void _removeQuestion(int index) {
     setState(() {
-      _questions.removeAt(index);
+      final removed = _questions.removeAt(index);
+      removed.dispose();
     });
   }
 
-  void _updateQuestion(int index, String field, dynamic value) {
+  void _setQuestionType(int index, String type) {
     setState(() {
-      _questions[index][field] = value;
-      // When question type changes, reset answer
-      if (field == 'question_type') {
-        _questions[index]['correct_answer'] = '';
-        if (value == 'multiple_choice') {
-          _questions[index]['options'] = ['', '', '', ''];
-        }
-      }
+      _questions[index].questionType = type;
+      _questions[index].correctAnswer = '';
     });
   }
 
@@ -66,26 +75,25 @@ class _CreateQuizScreenState extends State<CreateQuizScreen> {
     for (var i = 0; i < _questions.length; i++) {
       final q = _questions[i];
       final num = i + 1;
-      if (q['question_text'].toString().trim().isEmpty) {
+      if (q.questionController.text.trim().isEmpty) {
         return 'Question $num: please enter the question text.';
       }
-      if (q['question_type'] == 'multiple_choice') {
-        final opts = q['options'] as List;
-        final filledOpts = opts.where((o) => o.toString().trim().isNotEmpty).toList();
+      if (q.questionType == 'multiple_choice') {
+        final opts = q.optionControllers.map((c) => c.text.trim()).toList();
+        final filledOpts = opts.where((o) => o.isNotEmpty).toList();
         if (filledOpts.length < 2) {
           return 'Question $num: please fill in at least 2 options.';
         }
-        if (q['correct_answer'].toString().isEmpty) {
+        if (q.correctAnswer.isEmpty) {
           return 'Question $num: please select the correct answer (radio button).';
         }
-        // Validate selected answer index is in range of filled options
-        final idx = int.tryParse(q['correct_answer'].toString());
-        if (idx == null || idx >= opts.length || opts[idx].toString().trim().isEmpty) {
+        final idx = int.tryParse(q.correctAnswer);
+        if (idx == null || idx >= opts.length || opts[idx].isEmpty) {
           return 'Question $num: the selected correct answer option is empty. Please fill it in.';
         }
       }
-      if (q['question_type'] == 'true_false') {
-        if (q['correct_answer'].toString().isEmpty) {
+      if (q.questionType == 'true_false') {
+        if (q.correctAnswer.isEmpty) {
           return 'Question $num: please select True or False as the correct answer.';
         }
       }
@@ -108,20 +116,17 @@ class _CreateQuizScreenState extends State<CreateQuizScreen> {
 
     setState(() => _isLoading = true);
 
-    // Build clean questions payload
     final questionsPayload = _questions.map((q) {
+      final opts = q.optionControllers.map((c) => c.text.trim()).toList();
       final clean = <String, dynamic>{
-        'question_text': q['question_text'].toString().trim(),
-        'question_type': q['question_type'],
-        'correct_answer': q['question_type'] == 'multiple_choice'
-            ? (q['options'] as List)[int.parse(q['correct_answer'].toString())].toString().trim()
-            : q['correct_answer'].toString(),
+        'question_text': q.questionController.text.trim(),
+        'question_type': q.questionType,
+        'correct_answer': q.questionType == 'multiple_choice'
+            ? opts[int.parse(q.correctAnswer)]
+            : q.correctAnswer,
       };
-      if (q['question_type'] == 'multiple_choice') {
-        clean['options'] = (q['options'] as List)
-            .map((o) => o.toString().trim())
-            .where((o) => o.isNotEmpty)
-            .toList();
+      if (q.questionType == 'multiple_choice') {
+        clean['options'] = opts.where((o) => o.isNotEmpty).toList();
       }
       return clean;
     }).toList();
@@ -262,6 +267,7 @@ class _CreateQuizScreenState extends State<CreateQuizScreen> {
               final index = entry.key;
               final q = entry.value;
               return Card(
+                key: q.key,
                 margin: const EdgeInsets.only(bottom: 16),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
@@ -292,37 +298,36 @@ class _CreateQuizScreenState extends State<CreateQuizScreen> {
                       ),
                       const SizedBox(height: 12),
                       TextField(
+                        controller: q.questionController,
                         decoration: InputDecoration(
                           labelText: 'Question Text *',
                           hintText: 'Type your question here...',
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                         ),
                         maxLines: 2,
-                        onChanged: (v) => _updateQuestion(index, 'question_text', v),
                       ),
                       const SizedBox(height: 12),
-                      // Type picker — only Multiple Choice and True/False
                       Row(
                         children: [
                           Expanded(
                             child: _TypeChip(
                               label: '☑ Multiple Choice',
-                              selected: q['question_type'] == 'multiple_choice',
-                              onTap: () => _updateQuestion(index, 'question_type', 'multiple_choice'),
+                              selected: q.questionType == 'multiple_choice',
+                              onTap: () => _setQuestionType(index, 'multiple_choice'),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: _TypeChip(
                               label: '✓/✗ True / False',
-                              selected: q['question_type'] == 'true_false',
-                              onTap: () => _updateQuestion(index, 'question_type', 'true_false'),
+                              selected: q.questionType == 'true_false',
+                              onTap: () => _setQuestionType(index, 'true_false'),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 12),
-                      if (q['question_type'] == 'multiple_choice') ...[
+                      if (q.questionType == 'multiple_choice') ...[
                         const Text('Options — tap the radio to mark the correct answer:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                         const SizedBox(height: 8),
                         ...List.generate(4, (optIndex) {
@@ -332,29 +337,25 @@ class _CreateQuizScreenState extends State<CreateQuizScreen> {
                               children: [
                                 Radio<String>(
                                   value: optIndex.toString(),
-                                  groupValue: q['correct_answer'],
+                                  groupValue: q.correctAnswer,
                                   activeColor: const Color(0xFF7C3AED),
-                                  onChanged: (v) => _updateQuestion(index, 'correct_answer', v),
+                                  onChanged: (v) => setState(() => q.correctAnswer = v ?? ''),
                                 ),
                                 Expanded(
                                   child: TextField(
+                                    controller: q.optionControllers[optIndex],
                                     decoration: InputDecoration(
                                       labelText: 'Option ${optIndex + 1}',
                                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                                     ),
-                                    onChanged: (v) {
-                                      final opts = List<String>.from(q['options']);
-                                      opts[optIndex] = v;
-                                      _updateQuestion(index, 'options', opts);
-                                    },
                                   ),
                                 ),
                               ],
                             ),
                           );
                         }),
-                        if (q['correct_answer'].toString().isNotEmpty)
+                        if (q.correctAnswer.isNotEmpty)
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                             decoration: BoxDecoration(
@@ -366,14 +367,14 @@ class _CreateQuizScreenState extends State<CreateQuizScreen> {
                                 const Icon(Icons.check_circle, color: Color(0xFF059669), size: 16),
                                 const SizedBox(width: 6),
                                 Text(
-                                  'Correct: Option ${int.parse(q['correct_answer'].toString()) + 1}',
+                                  'Correct: Option ${int.parse(q.correctAnswer) + 1}',
                                   style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.w600, fontSize: 12),
                                 ),
                               ],
                             ),
                           ),
                       ],
-                      if (q['question_type'] == 'true_false') ...[
+                      if (q.questionType == 'true_false') ...[
                         const Text('Select the correct answer:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                         const SizedBox(height: 8),
                         Row(
@@ -381,18 +382,18 @@ class _CreateQuizScreenState extends State<CreateQuizScreen> {
                             Expanded(
                               child: _TFButton(
                                 label: '✓ True',
-                                selected: q['correct_answer'] == 'True',
+                                selected: q.correctAnswer == 'True',
                                 color: const Color(0xFF059669),
-                                onTap: () => _updateQuestion(index, 'correct_answer', 'True'),
+                                onTap: () => setState(() => q.correctAnswer = 'True'),
                               ),
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: _TFButton(
                                 label: '✗ False',
-                                selected: q['correct_answer'] == 'False',
+                                selected: q.correctAnswer == 'False',
                                 color: Colors.red.shade600,
-                                onTap: () => _updateQuestion(index, 'correct_answer', 'False'),
+                                onTap: () => setState(() => q.correctAnswer = 'False'),
                               ),
                             ),
                           ],

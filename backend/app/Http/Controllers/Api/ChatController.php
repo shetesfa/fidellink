@@ -92,9 +92,11 @@ class ChatController extends Controller
         $me = $request->user()->id;
 
         $query = Message::where(function ($q) use ($me, $userId) {
-                $q->where('sender_id', $me)->where('receiver_id', $userId);
-            })->orWhere(function ($q) use ($me, $userId) {
-                $q->where('sender_id', $userId)->where('receiver_id', $me);
+                $q->where(function ($inner) use ($me, $userId) {
+                    $inner->where('sender_id', $me)->where('receiver_id', $userId);
+                })->orWhere(function ($inner) use ($me, $userId) {
+                    $inner->where('sender_id', $userId)->where('receiver_id', $me);
+                });
             })
             ->where('is_deleted', false)
             ->with('sender', 'replyTo', 'files')
@@ -236,6 +238,8 @@ class ChatController extends Controller
      */
     public function togglePin(Request $request, Message $message)
     {
+        $this->ensureCanAccessMessage($request, $message);
+
         $message->update(['is_pinned' => !$message->is_pinned]);
         broadcast(new MessageUpdated($message))->toOthers();
 
@@ -247,6 +251,8 @@ class ChatController extends Controller
      */
     public function react(Request $request, Message $message)
     {
+        $this->ensureCanAccessMessage($request, $message);
+
         $request->validate(['emoji' => ['required', 'string', 'max:8']]);
 
         $reactions = $message->toggleReaction($request->user()->id, $request->emoji);
@@ -260,11 +266,18 @@ class ChatController extends Controller
      */
     public function forward(Request $request, Message $message)
     {
+        $this->ensureCanAccessMessage($request, $message);
+
         $request->validate([
             'receiver_id' => ['required_without:group_id', 'nullable', 'exists:users,id'],
             'group_id' => ['required_without:receiver_id', 'nullable', 'exists:group_chats,id'],
             'client_message_id' => ['required', 'string', 'max:64'],
         ]);
+
+        if ($request->filled('group_id')) {
+            $targetGroup = GroupChat::findOrFail($request->group_id);
+            $this->ensureMember($request, $targetGroup);
+        }
 
         $forwarded = Message::create([
             'sender_id' => $request->user()->id,
@@ -341,6 +354,11 @@ class ChatController extends Controller
             'group_id' => ['nullable', 'exists:group_chats,id'],
         ]);
 
+        if ($request->filled('group_id')) {
+            $group = GroupChat::findOrFail($request->group_id);
+            $this->ensureMember($request, $group);
+        }
+
         broadcast(new UserTyping(
             $request->user()->id,
             $request->user()->fullName(),
@@ -399,6 +417,25 @@ class ChatController extends Controller
             $group->members()->where('users.id', $request->user()->id)->exists(),
             403,
             'You are not a member of this group.'
+        );
+    }
+
+    private function ensureCanAccessMessage(Request $request, Message $message): void
+    {
+        $userId = $request->user()->id;
+
+        if ($message->group_id !== null) {
+            $isMember = GroupChatMember::where('group_id', $message->group_id)
+                ->where('user_id', $userId)
+                ->exists();
+            abort_unless($isMember, 403, 'You are not a member of this conversation.');
+            return;
+        }
+
+        abort_unless(
+            $message->sender_id === $userId || $message->receiver_id === $userId,
+            403,
+            'You are not a participant of this conversation.'
         );
     }
 }

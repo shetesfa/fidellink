@@ -23,36 +23,38 @@ class SearchController extends Controller
         $term = $request->query('query');
         $user = $request->user();
 
-        $myClassIds = $user->classesTaught()->pluck('id')
-            ->merge($user->enrolledClasses()->pluck('classes.id'));
+        $managedClassIds = $user->classesTaught()->pluck('id');
+        $myClassIds = $managedClassIds
+            ->merge($user->enrolledClasses()->pluck('classes.id'))
+            ->unique();
 
         $classes = SchoolClass::whereIn('id', $myClassIds)
             ->where('name', 'like', "%{$term}%")
             ->limit(10)->get(['id', 'name', 'subject']);
 
         $lessons = Lesson::whereIn('class_id', $myClassIds)
+            ->where(fn ($q) => $q->where('is_published', true)->orWhereIn('class_id', $managedClassIds))
             ->where('title', 'like', "%{$term}%")
             ->limit(10)->get(['id', 'title', 'class_id']);
 
         $assignments = Assignment::whereIn('class_id', $myClassIds)
+            ->where(fn ($q) => $q->where('is_published', true)->orWhereIn('class_id', $managedClassIds))
             ->where('title', 'like', "%{$term}%")
             ->limit(10)->get(['id', 'title', 'class_id']);
 
         $quizzes = Quiz::whereIn('class_id', $myClassIds)
+            ->where(fn ($q) => $q->where('is_published', true)->orWhereIn('class_id', $managedClassIds))
             ->where('title', 'like', "%{$term}%")
             ->limit(10)->get(['id', 'title', 'class_id']);
 
         // People search — search by name OR username (prefix @ to search by username)
         $usernameTerm = ltrim($term, '@'); // strip @ prefix if user typed @username
-        $people = User::where(function ($q) use ($term, $usernameTerm, $user) {
+        $people = User::where(function ($q) use ($term, $usernameTerm) {
                 $q->where('first_name', 'like', "%{$term}%")
                   ->orWhere('last_name', 'like', "%{$term}%")
                   ->orWhere('username', 'like', "%{$usernameTerm}%");
-                // If user has a school, also search within same school
-                if ($user->school_id) {
-                    $q->where('school_id', $user->school_id);
-                }
             })
+            ->when($user->school_id, fn ($q) => $q->where('school_id', $user->school_id))
             ->where('id', '!=', $user->id)
             ->limit(10)
             ->get(['id', 'first_name', 'last_name', 'email', 'username', 'profile_photo', 'role_id']);

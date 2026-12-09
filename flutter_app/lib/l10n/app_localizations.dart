@@ -111,7 +111,7 @@ abstract class AppLocalizations {
   /// No description provided for @appName.
   ///
   /// In en, this message translates to:
-  /// **'EduLink'**
+  /// **'FidelLink'**
   String get appName;
 
   /// No description provided for @login.
@@ -587,6 +587,168 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Close'**
   String get close;
+
+  /// No description provided for @study.
+  ///
+  /// In en, this message translates to:
+  /// **'Study'**
+  String get study;
+
+  /// No description provided for @packs.
+  ///
+  /// In en, this message translates to:
+  /// **'Packs'**
+  String get packs;
+
+  /// No description provided for @ai.
+  ///
+  /// In en, this message translates to:
+  /// **'AI'**
+  String get ai;
+
+  /// No description provided for @studyRooms.
+  ///
+  /// In en, this message translates to:
+  /// **'Study Rooms'**
+  String get studyRooms;
+
+  /// No description provided for @gradePacks.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline Grade Packs'**
+  String get gradePacks;
+
+  /// No description provided for @aiTutor.
+  ///
+  /// In en, this message translates to:
+  /// **'AI Tutor'**
+  String get aiTutor;
+
+  /// No description provided for @analytics.
+  ///
+  /// In en, this message translates to:
+  /// **'Analytics'**
+  String get analytics;
+
+  /// No description provided for @groupAssignments.
+  ///
+  /// In en, this message translates to:
+  /// **'Group Assignments'**
+  String get groupAssignments;
+
+  /// No description provided for @goodMorning.
+  ///
+  /// In en, this message translates to:
+  /// **'Good morning'**
+  String get goodMorning;
+
+  /// No description provided for @goodAfternoon.
+  ///
+  /// In en, this message translates to:
+  /// **'Good afternoon'**
+  String get goodAfternoon;
+
+  /// No description provided for @goodEvening.
+  ///
+  /// In en, this message translates to:
+  /// **'Good evening'**
+  String get goodEvening;
+
+  /// No description provided for @classesJoined.
+  ///
+  /// In en, this message translates to:
+  /// **'Classes Joined'**
+  String get classesJoined;
+
+  /// No description provided for @lessonsViewedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Lessons Viewed'**
+  String get lessonsViewedLabel;
+
+  /// No description provided for @assignmentsDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Assignments Done'**
+  String get assignmentsDone;
+
+  /// No description provided for @quizAverage.
+  ///
+  /// In en, this message translates to:
+  /// **'Quiz Average'**
+  String get quizAverage;
+
+  /// No description provided for @continueLearning.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue Learning'**
+  String get continueLearning;
+
+  /// No description provided for @thisWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'This Week'**
+  String get thisWeek;
+
+  /// No description provided for @recentNotifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent Notifications'**
+  String get recentNotifications;
+
+  /// No description provided for @allClasses.
+  ///
+  /// In en, this message translates to:
+  /// **'All classes'**
+  String get allClasses;
+
+  /// No description provided for @browseClasses.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse classes'**
+  String get browseClasses;
+
+  /// No description provided for @retry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get retry;
+
+  /// No description provided for @profile.
+  ///
+  /// In en, this message translates to:
+  /// **'Profile'**
+  String get profile;
+
+  /// No description provided for @editProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit Profile'**
+  String get editProfile;
+
+  /// No description provided for @changePhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Change Profile Photo'**
+  String get changePhoto;
+
+  /// No description provided for @ethiopianCalendar.
+  ///
+  /// In en, this message translates to:
+  /// **'Ethiopian Calendar'**
+  String get ethiopianCalendar;
+
+  /// No description provided for @about.
+  ///
+  /// In en, this message translates to:
+  /// **'About'**
+  String get about;
+
+  /// No description provided for @noActivityYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No activity recorded this week'**
+  String get noActivityYet;
 }
 
 class _AppLocalizationsDelegate

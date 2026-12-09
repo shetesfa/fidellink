@@ -9,7 +9,7 @@ class AppLocalizationsFr extends AppLocalizations {
   AppLocalizationsFr([String locale = 'fr']) : super(locale);
 
   @override
-  String get appName => 'EduLink';
+  String get appName => 'FidelLink';
 
   @override
   String get login => 'Connexion';
@@ -248,4 +248,85 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get close => 'Fermer';
+
+  @override
+  String get study => 'Étude';
+
+  @override
+  String get packs => 'Packs';
+
+  @override
+  String get ai => 'IA';
+
+  @override
+  String get studyRooms => 'Salles d\'étude';
+
+  @override
+  String get gradePacks => 'Packs hors ligne';
+
+  @override
+  String get aiTutor => 'Tuteur IA';
+
+  @override
+  String get analytics => 'Analytique';
+
+  @override
+  String get groupAssignments => 'Devoirs de groupe';
+
+  @override
+  String get goodMorning => 'Bonjour';
+
+  @override
+  String get goodAfternoon => 'Bon après-midi';
+
+  @override
+  String get goodEvening => 'Bonsoir';
+
+  @override
+  String get classesJoined => 'Classes rejointes';
+
+  @override
+  String get lessonsViewedLabel => 'Leçons vues';
+
+  @override
+  String get assignmentsDone => 'Devoirs terminés';
+
+  @override
+  String get quizAverage => 'Moyenne aux quiz';
+
+  @override
+  String get continueLearning => 'Continuer l\'apprentissage';
+
+  @override
+  String get thisWeek => 'Cette semaine';
+
+  @override
+  String get recentNotifications => 'Notifications récentes';
+
+  @override
+  String get allClasses => 'Toutes les classes';
+
+  @override
+  String get browseClasses => 'Parcourir les classes';
+
+  @override
+  String get retry => 'Réessayer';
+
+  @override
+  String get profile => 'Profil';
+
+  @override
+  String get editProfile => 'Modifier le profil';
+
+  @override
+  String get changePhoto => 'Changer la photo';
+
+  @override
+  String get ethiopianCalendar => 'Calendrier éthiopien';
+
+  @override
+  String get about => 'À propos';
+
+  @override
+  String get noActivityYet => 'Aucune activité cette semaine';
 }

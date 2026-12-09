@@ -11,6 +11,10 @@ use App\Models\Lesson;
 use App\Models\LessonBookmark;
 use App\Models\LessonComment;
 use App\Models\FileUpload;
+use App\Models\Assignment;
+use App\Models\AssignmentSubmission;
+use App\Models\Message;
+use App\Models\GroupChatMember;
 use App\Services\FileUploadService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -69,6 +73,10 @@ class LessonController extends Controller
     public function show(Request $request, Lesson $lesson)
     {
         Gate::forUser($request->user())->authorize('view', $lesson->schoolClass);
+
+        if (!$lesson->is_published && !Gate::forUser($request->user())->allows('manage', $lesson->schoolClass)) {
+            return response()->json(['success' => false, 'message' => 'Lesson not found.'], 404);
+        }
 
         $lesson->increment('views');
 
@@ -159,12 +167,53 @@ class LessonController extends Controller
      */
     public function downloadFile(Request $request, FileUpload $file)
     {
-        // Only allow download if the requester can view the related lesson's class
-        if ($file->related_type === 'lesson') {
-            $lesson = Lesson::find($file->related_id);
-            if (!$lesson || !$lesson->allow_downloads || !Gate::forUser($request->user())->allows('view', $lesson->schoolClass)) {
-                return response()->json(['success' => false, 'message' => 'You cannot download this file.'], 403);
-            }
+        $user = $request->user();
+
+        $authorized = match ($file->related_type) {
+            'lesson' => (function () use ($file, $user) {
+                $lesson = Lesson::with('schoolClass')->find($file->related_id);
+                if (!$lesson || !Gate::forUser($user)->allows('view', $lesson->schoolClass)) {
+                    return false;
+                }
+                $canManage = Gate::forUser($user)->allows('manage', $lesson->schoolClass);
+                if (!$canManage && (!$lesson->is_published || !$lesson->allow_downloads)) {
+                    return false;
+                }
+                return true;
+            })(),
+            'assignment' => (function () use ($file, $user) {
+                $assignment = Assignment::with('schoolClass')->find($file->related_id);
+                if (!$assignment || !Gate::forUser($user)->allows('view', $assignment->schoolClass)) {
+                    return false;
+                }
+                return $assignment->is_published || Gate::forUser($user)->allows('manage', $assignment->schoolClass);
+            })(),
+            'submission' => (function () use ($file, $user) {
+                $submission = AssignmentSubmission::with('assignment.schoolClass')->find($file->related_id);
+                if (!$submission) {
+                    return false;
+                }
+                if ($submission->student_id === $user->id) {
+                    return true;
+                }
+                return $submission->assignment && Gate::forUser($user)->allows('manage', $submission->assignment->schoolClass);
+            })(),
+            'message' => (function () use ($file, $user) {
+                $message = Message::find($file->related_id);
+                if (!$message) {
+                    return false;
+                }
+                if ($message->sender_id === $user->id || $message->receiver_id === $user->id) {
+                    return true;
+                }
+                return $message->group_id !== null
+                    && GroupChatMember::where('group_id', $message->group_id)->where('user_id', $user->id)->exists();
+            })(),
+            default => false,
+        };
+
+        if (!$authorized) {
+            return response()->json(['success' => false, 'message' => 'You cannot download this file.'], 403);
         }
 
         $disk = $file->is_public ? 'public' : 'local';

@@ -37,6 +37,7 @@ class ChatProvider extends ChangeNotifier {
   }
 
   Future<void> _loadFromLocalDb([int? currentUserId]) async {
+    if (kIsWeb) return;
     final db = await LocalDatabase.instance;
     final hasPrivateParticipants = groupId == null && currentUserId != null && receiverId != null;
     final where = groupId != null
@@ -62,7 +63,7 @@ class ChatProvider extends ChangeNotifier {
       () => _api.dio.get(_endpoint, queryParameters: since != null ? {'since': since} : null),
     );
 
-    if (!result.success || result.data == null) return; // offline - what we loaded locally is all we show, and that's fine
+    if (!result.success || result.data == null) return;
 
     final messagesPayload = result.data!['messages'] ?? result.data!['data']?['messages'];
     final msgsList = messagesPayload is Map<String, dynamic> ? messagesPayload['data'] : messagesPayload;
@@ -72,32 +73,41 @@ class ChatProvider extends ChangeNotifier {
         .map((m) => ChatMessage.fromServerJson(m))
         .toList();
 
-    final db = await LocalDatabase.instance;
-    for (final msg in serverMessages) {
-      await db.insert('local_messages', msg.toLocalRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+    if (!kIsWeb) {
+      final db = await LocalDatabase.instance;
+      for (final msg in serverMessages) {
+        await db.insert('local_messages', msg.toLocalRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await _loadFromLocalDb(currentUserId);
+    } else {
+      final byId = {for (final m in messages) m.clientMessageId: m};
+      for (final msg in serverMessages) {
+        byId[msg.clientMessageId] = msg;
+      }
+      messages = byId.values.toList()..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     }
-
-    await _loadFromLocalDb(currentUserId);
     notifyListeners();
   }
 
-  /// Send a message that works the same way whether you're online or not:
-  /// it appears in the chat immediately (optimistic, saved to SQLite first),
-  /// then quietly tries to reach the server. If that fails because there's
-  /// no internet, it just stays marked "pending" - nothing is lost, and it
-  /// will go out automatically next time `retryPending()` runs (e.g. when
-  /// ConnectivityService notices the connection came back).
-  /// Sends an image attachment. Unlike sendMessage() (fully offline-safe),
-  /// this needs connectivity at send time - queuing large binary files for
-  /// later offline upload is a bigger undertaking than queuing small text
-  /// rows, so this is a deliberate scope simplification: text chat works
-  /// fully offline, image attachments require being online when sent.
-  Future<ApiResult<Map<String, dynamic>>> sendImageMessage(String filePath) async {
+  Future<ApiResult<Map<String, dynamic>>> sendImageMessage({
+    String? filePath,
+    Uint8List? bytes,
+    String? filename,
+  }) async {
     final clientId = _uuid.v4();
+    final MultipartFile attachment;
+    if (bytes != null) {
+      attachment = MultipartFile.fromBytes(bytes, filename: filename ?? 'image.jpg');
+    } else if (filePath != null) {
+      attachment = await MultipartFile.fromFile(filePath, filename: filename);
+    } else {
+      return ApiResult(success: false, message: 'No image selected.');
+    }
+
     final formData = FormData.fromMap({
       'client_message_id': clientId,
       'message_type': 'image',
-      'attachments': [await MultipartFile.fromFile(filePath)],
+      'attachments': [attachment],
     });
 
     final result = await _api.safeCall(() => _api.dio.post(_endpoint, data: formData));
@@ -105,9 +115,13 @@ class ChatProvider extends ChangeNotifier {
       final messageJson = result.data!['message'] ?? result.data!['data']?['message'];
       if (messageJson != null) {
         final message = ChatMessage.fromServerJson(messageJson);
-        final db = await LocalDatabase.instance;
-        await db.insert('local_messages', message.toLocalRow(), conflictAlgorithm: ConflictAlgorithm.replace);
-        await _loadFromLocalDb(_currentUserId);
+        if (!kIsWeb) {
+          final db = await LocalDatabase.instance;
+          await db.insert('local_messages', message.toLocalRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+          await _loadFromLocalDb(_currentUserId);
+        } else {
+          messages.add(message);
+        }
         notifyListeners();
       }
     }
@@ -128,8 +142,10 @@ class ChatProvider extends ChangeNotifier {
       createdAt: DateTime.now(),
     );
 
-    final db = await LocalDatabase.instance;
-    await db.insert('local_messages', message.toLocalRow());
+    if (!kIsWeb) {
+      final db = await LocalDatabase.instance;
+      await db.insert('local_messages', message.toLocalRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+    }
 
     messages.add(message);
     notifyListeners();
@@ -144,31 +160,35 @@ class ChatProvider extends ChangeNotifier {
           'message_type': message.messageType,
         }));
 
-    final db = await LocalDatabase.instance;
-
-    if (result.success) {
+    if (!kIsWeb) {
+      final db = await LocalDatabase.instance;
+      if (result.success) {
+        final serverJson = result.data!['message'] ?? result.data!['data']?['message'];
+        if (serverJson != null) {
+          await db.update(
+            'local_messages',
+            {'server_id': serverJson['id'], 'sync_status': 'synced'},
+            where: 'client_message_id = ?',
+            whereArgs: [message.clientMessageId],
+          );
+        }
+      } else {
+        await db.update('local_messages', {'sync_status': 'pending'},
+            where: 'client_message_id = ?', whereArgs: [message.clientMessageId]);
+      }
+      await _loadFromLocalDb(_currentUserId);
+    } else if (result.success) {
       final serverJson = result.data!['message'] ?? result.data!['data']?['message'];
       if (serverJson != null) {
-        await db.update(
-          'local_messages',
-          {'server_id': serverJson['id'], 'sync_status': 'synced'},
-          where: 'client_message_id = ?',
-          whereArgs: [message.clientMessageId],
-        );
+        final idx = messages.indexWhere((m) => m.clientMessageId == message.clientMessageId);
+        if (idx != -1) {
+          messages[idx] = ChatMessage.fromServerJson(serverJson);
+        }
       }
-    } else {
-      // Stays 'pending' in SQLite - retryPending() will pick it up later.
-      await db.update('local_messages', {'sync_status': 'pending'},
-          where: 'client_message_id = ?', whereArgs: [message.clientMessageId]);
     }
-
-    await _loadFromLocalDb(_currentUserId);
     notifyListeners();
   }
 
-  /// Call this when connectivity comes back online - resends every message
-  /// still sitting in "pending" state. Safe to call as often as you like:
-  /// the server recognizes client_message_id and never creates duplicates.
   Future<void> retryPending() async {
     final pending = messages.where((m) => m.syncStatus == 'pending').toList();
     for (final message in pending) {
@@ -176,14 +196,20 @@ class ChatProvider extends ChangeNotifier {
     }
   }
 
-  /// Called by the realtime listener when a message arrives over Reverb
-  /// from someone else, so it shows up instantly without waiting for the
-  /// next poll/sync.
   Future<void> receiveRealtimeMessage(Map<String, dynamic> json) async {
     final message = ChatMessage.fromServerJson(json);
-    final db = await LocalDatabase.instance;
-    await db.insert('local_messages', message.toLocalRow());
-    await _loadFromLocalDb(_currentUserId);
+    if (!kIsWeb) {
+      final db = await LocalDatabase.instance;
+      await db.insert('local_messages', message.toLocalRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+      await _loadFromLocalDb(_currentUserId);
+    } else {
+      final idx = messages.indexWhere((m) => m.clientMessageId == message.clientMessageId);
+      if (idx == -1) {
+        messages.add(message);
+      } else {
+        messages[idx] = message;
+      }
+    }
     notifyListeners();
   }
 
@@ -195,10 +221,14 @@ class ChatProvider extends ChangeNotifier {
   Future<void> edit(int serverId, String newBody) async {
     final result = await _api.safeCall(() => _api.dio.put('/chat/messages/$serverId', data: {'body': newBody}));
     if (result.success) {
-      final db = await LocalDatabase.instance;
-      await db.update('local_messages', {'body': newBody, 'is_edited': 1},
-          where: 'server_id = ?', whereArgs: [serverId]);
-      await _loadFromLocalDb(_currentUserId);
+      if (!kIsWeb) {
+        final db = await LocalDatabase.instance;
+        await db.update('local_messages', {'body': newBody, 'is_edited': 1},
+            where: 'server_id = ?', whereArgs: [serverId]);
+        await _loadFromLocalDb(_currentUserId);
+      } else {
+        await _syncFromServer(_currentUserId);
+      }
       notifyListeners();
     }
   }
@@ -206,10 +236,14 @@ class ChatProvider extends ChangeNotifier {
   Future<void> delete(int serverId) async {
     final result = await _api.safeCall(() => _api.dio.delete('/chat/messages/$serverId'));
     if (result.success) {
-      final db = await LocalDatabase.instance;
-      await db.update('local_messages', {'is_deleted': 1, 'body': null},
-          where: 'server_id = ?', whereArgs: [serverId]);
-      await _loadFromLocalDb(_currentUserId);
+      if (!kIsWeb) {
+        final db = await LocalDatabase.instance;
+        await db.update('local_messages', {'is_deleted': 1, 'body': null},
+            where: 'server_id = ?', whereArgs: [serverId]);
+        await _loadFromLocalDb(_currentUserId);
+      } else {
+        messages.removeWhere((m) => m.serverId == serverId);
+      }
       notifyListeners();
     }
   }

@@ -1,5 +1,6 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../core/string_helpers.dart';
 
 class TeacherAnalyticsScreen extends StatefulWidget {
   final int classId;
@@ -168,12 +169,30 @@ class _TeacherAnalyticsScreenState extends State<TeacherAnalyticsScreen> {
   Widget _buildStudentCard(Map<String, dynamic> student) {
     final status = student['performance_status'] as String? ?? 'normal';
     final cfg = _statusConfig[status] ?? _statusConfig['normal']!;
-    final name = student['name'] as String? ?? 'Student';
-    final avgScore = (student['avg_quiz_score'] as num?)?.toDouble() ?? 0.0;
-    final quizCount = student['quiz_count'] as int? ?? 0;
-    final assignmentCount = student['assignment_count'] as int? ?? 0;
+    final studentObj = student['student'] is Map ? student['student'] as Map : null;
+    final rawName = (student['name'] as String?) ??
+        (studentObj != null
+            ? '${studentObj['first_name'] ?? ''} ${studentObj['last_name'] ?? ''}'.trim()
+            : '');
+    final name = rawName.isNotEmpty ? rawName : 'Student';
+    final quizAttempts = student['quiz_attempts'] is Map ? student['quiz_attempts'] as Map : null;
+    final assignmentSubs = student['assignment_submissions'] is Map ? student['assignment_submissions'] as Map : null;
+    final avgScore = (student['avg_quiz_score'] as num?)?.toDouble() ??
+        (quizAttempts?['average_score'] as num?)?.toDouble() ??
+        0.0;
+    final quizCount = (student['quiz_count'] as num?)?.toInt() ??
+        (quizAttempts?['count'] as num?)?.toInt() ??
+        0;
+    final assignmentCount = (student['assignment_count'] as num?)?.toInt() ??
+        (assignmentSubs?['count'] as num?)?.toInt() ??
+        0;
     final suggestion = student['suggestion'] as String? ?? '';
-    final recentScores = (student['recent_scores'] as List<dynamic>? ?? []).cast<int>();
+    final rawRecent = (student['recent_scores'] as List<dynamic>?) ??
+        (quizAttempts?['latest_scores'] as List<dynamic>?) ??
+        const [];
+    final recentScores = rawRecent
+        .map((e) => (e is num ? e : num.tryParse(e.toString()))?.round() ?? 0)
+        .toList();
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -188,7 +207,7 @@ class _TeacherAnalyticsScreenState extends State<TeacherAnalyticsScreen> {
                 CircleAvatar(
                   radius: 22,
                   backgroundColor: cfg.$1.withValues(alpha: 0.15),
-                  child: Text(name[0].toUpperCase(), style: TextStyle(fontWeight: FontWeight.bold, color: cfg.$1, fontSize: 18)),
+                  child: Text(safeInitial(name, 'S'), style: TextStyle(fontWeight: FontWeight.bold, color: cfg.$1, fontSize: 18)),
                 ),
                 const SizedBox(width: 12),
                 Expanded(

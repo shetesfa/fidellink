@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
+import '../../core/string_helpers.dart';
+import '../../l10n/app_localizations.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../models/user.dart';
@@ -25,22 +28,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     // FilePicker supports Windows, macOS, Linux, web, and mobile. ImagePicker
     // does not provide a gallery implementation on desktop platforms.
-    final picked = await FilePicker.platform.pickFiles(type: FileType.image);
-    final photoPath = picked?.files.single.path;
-    if (photoPath == null || photoPath.isEmpty) return;
+    final picked = await FilePicker.platform.pickFiles(type: FileType.image, withData: kIsWeb);
+    final pickedFile = picked?.files.single;
+    if (pickedFile == null || (pickedFile.bytes == null && (pickedFile.path == null || pickedFile.path!.isEmpty))) return;
 
     if (!mounted) return;
     setState(() => _isUploadingPhoto = true);
 
-    // Profile photos are handled by the same authenticated profile endpoint
-    // as the rest of a user's details.  Keeping the request in AuthProvider
-    // also ensures the locally displayed user is updated after a successful
-    // upload.
     final result = await auth.updateProfileDetails(
       firstName: auth.currentUser?.firstName ?? '',
       lastName: auth.currentUser?.lastName ?? '',
       username: auth.currentUser?.username,
-      filePath: photoPath,
+      filePath: pickedFile.path,
+      fileBytes: pickedFile.bytes,
+      fileName: pickedFile.name,
     );
 
     if (!mounted) return;
@@ -62,6 +63,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final lastNameController = TextEditingController(text: user?.lastName ?? '');
     final usernameController = TextEditingController(text: user?.username ?? '');
     String? selectedPhotoPath;
+    Uint8List? selectedPhotoBytes;
+    String? selectedPhotoName;
 
     showDialog(
       context: context,
@@ -94,11 +97,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.photo_camera),
-                  label: Text(selectedPhotoPath != null ? 'Photo Selected' : 'Choose Profile Photo'),
+                  label: Text((selectedPhotoPath != null || selectedPhotoBytes != null) ? 'Photo Selected' : 'Choose Profile Photo'),
                   onPressed: () async {
-                    final res = await FilePicker.platform.pickFiles(type: FileType.image);
-                    if (res != null && res.files.single.path != null) {
-                      setState(() => selectedPhotoPath = res.files.single.path);
+                    final res = await FilePicker.platform.pickFiles(type: FileType.image, withData: kIsWeb);
+                    final file = res?.files.single;
+                    if (file != null && (file.bytes != null || file.path != null)) {
+                      setState(() {
+                        selectedPhotoPath = file.path;
+                        selectedPhotoBytes = file.bytes;
+                        selectedPhotoName = file.name;
+                      });
                     }
                   },
                 ),
@@ -119,6 +127,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     lastName: lastNameController.text.trim(),
                     username: usernameController.text.trim(),
                     filePath: selectedPhotoPath,
+                    fileBytes: selectedPhotoBytes,
+                    fileName: selectedPhotoName,
                   );
                   if (!ctx.mounted) return;
                   Navigator.pop(ctx);
@@ -216,7 +226,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     height: 64,
                                     fit: BoxFit.cover,
                                     errorBuilder: (_, __, ___) => Text(
-                                      user.firstName.isNotEmpty ? user.firstName.substring(0, 1).toUpperCase() : 'U',
+                                      safeInitial(user.firstName, 'U'),
                                       style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
                                     ),
                                     loadingBuilder: (_, child, progress) =>
@@ -224,7 +234,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   ),
                                 )
                               : Text(
-                                  user?.firstName.isNotEmpty == true ? user!.firstName.substring(0, 1).toUpperCase() : 'U',
+                                  safeInitial(user?.firstName, 'U'),
                                   style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
                                 ),
                         ),
@@ -332,13 +342,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
 
           SwitchListTile(
-            title: const Text('Dark Mode'),
+            title: Text(AppLocalizations.of(context)!.darkMode),
             secondary: const Icon(Icons.dark_mode_outlined),
             value: settings.darkMode,
             onChanged: (v) => context.read<SettingsProvider>().toggleDarkMode(v),
           ),
           SwitchListTile(
-            title: const Text('Ethiopian Calendar (የኢትዮጵያ ዘመን አቆጣጠር)'),
+            title: Text(AppLocalizations.of(context)!.ethiopianCalendar),
             subtitle: Text(
               settings.useEthiopianCalendar ? 'ዓ.ም (Ethiopian)' : 'Gregorian (EC/GC)',
             ),
@@ -348,7 +358,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           ListTile(
             leading: const Icon(Icons.language_outlined),
-            title: const Text('Language / ቋንቋ'),
+            title: Text(AppLocalizations.of(context)!.language),
             subtitle: Text(_langName(settings.language)),
             trailing: const Icon(Icons.arrow_forward_ios, size: 14),
             onTap: () => _showLanguagePicker(context, settings),
@@ -356,7 +366,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const Divider(height: 32),
           ListTile(
             leading: const Icon(Icons.logout, color: Colors.red),
-            title: const Text('Log Out', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+            title: Text(AppLocalizations.of(context)!.logout, style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
             onTap: () async {
               await context.read<AuthProvider>().logout();
               if (context.mounted) {

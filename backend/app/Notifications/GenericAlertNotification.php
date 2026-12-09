@@ -30,7 +30,7 @@ class GenericAlertNotification extends Notification
             ->line($this->emailBody);
 
         if ($this->actionUrl) {
-            $mail->action($this->actionText ?? 'View in EduLink', $this->actionUrl);
+            $mail->action($this->actionText ?? 'View in FidelLink', $this->actionUrl);
         }
 
         return $mail;

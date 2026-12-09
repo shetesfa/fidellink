@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../core/string_helpers.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:provider/provider.dart';
@@ -8,6 +10,7 @@ import '../../core/api_config.dart';
 import '../../models/assignment.dart';
 import '../../providers/auth_provider.dart';
 import 'create_assignment_screen.dart';
+import 'group_assignment_screen.dart';
 
 class AssignmentsTab extends StatefulWidget {
   final int classId;
@@ -225,6 +228,22 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
         title: Text(assignment?['title'] ?? 'Assignment', style: const TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: const Color(0xFF7C3AED),
         foregroundColor: Colors.white,
+        actions: [
+          if (assignment != null)
+            IconButton(
+              icon: const Icon(Icons.group_work_outlined),
+              tooltip: 'Group Assignments',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => GroupAssignmentScreen(
+                    assignmentId: widget.assignmentId,
+                    assignmentTitle: assignment['title'] ?? 'Assignment',
+                    maxGroupSize: (assignment['max_group_size'] as num?)?.toInt() ?? 4,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
@@ -423,7 +442,7 @@ class _SubmissionCardState extends State<_SubmissionCard> {
                     radius: 20,
                     backgroundColor: const Color(0xFF7C3AED).withValues(alpha: 0.15),
                     child: Text(
-                      student?['first_name']?.substring(0, 1).toUpperCase() ?? 'S',
+                      safeInitial(student?['first_name'], 'S'),
                       style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF7C3AED)),
                     ),
                   ),
@@ -439,7 +458,7 @@ class _SubmissionCardState extends State<_SubmissionCard> {
                         Text(
                           isGraded
                               ? 'Score: ${widget.submission['score']} / ${widget.assignment['max_score'] ?? 100}'
-                              : 'Status: ${status[0].toUpperCase()}${status.substring(1)}',
+                              : 'Status: ${safeInitial(status, 'S')}${status.substring(1)}',
                           style: TextStyle(
                             fontSize: 12,
                             color: isGraded ? const Color(0xFF059669) : Colors.blue,
@@ -569,6 +588,7 @@ class _StudentViewState extends State<_StudentView> {
   bool _isSubmitting = false;
   String? _attachedFileName;
   String? _attachedFilePath;
+  Uint8List? _attachedFileBytes;
 
   @override
   void initState() {
@@ -587,11 +607,13 @@ class _StudentViewState extends State<_StudentView> {
   }
 
   Future<void> _pickFile() async {
-    final result = await FilePicker.platform.pickFiles();
-    if (result != null && result.files.single.path != null) {
+    final result = await FilePicker.platform.pickFiles(withData: kIsWeb);
+    final file = result?.files.single;
+    if (file != null && (file.bytes != null || file.path != null)) {
       setState(() {
-        _attachedFilePath = result.files.single.path;
-        _attachedFileName = result.files.single.name;
+        _attachedFilePath = file.path;
+        _attachedFileBytes = file.bytes;
+        _attachedFileName = file.name;
       });
     }
   }
@@ -599,7 +621,9 @@ class _StudentViewState extends State<_StudentView> {
   Future<void> _submit() async {
     setState(() => _isSubmitting = true);
     final formMap = <String, dynamic>{'text_answer': _answerController.text};
-    if (_attachedFilePath != null) {
+    if (_attachedFileBytes != null) {
+      formMap['attachments[]'] = MultipartFile.fromBytes(_attachedFileBytes!, filename: _attachedFileName ?? 'attachment');
+    } else if (_attachedFilePath != null) {
       formMap['attachments[]'] = await MultipartFile.fromFile(_attachedFilePath!, filename: _attachedFileName);
     }
     final result = await _api.safeCall(() => _api.dio.post(

@@ -5,6 +5,9 @@ import '../core/api_client.dart';
 import '../core/secure_storage.dart';
 import '../core/local_database.dart';
 import '../core/push_notification_service.dart';
+import '../core/realtime_service.dart';
+import '../core/url_scrub_stub.dart'
+    if (dart.library.html) '../core/url_scrub_web.dart';
 import '../models/user.dart';
 
 enum AuthStatus { unknown, authenticated, unauthenticated }
@@ -15,15 +18,31 @@ class AuthProvider extends ChangeNotifier {
   AuthStatus status = AuthStatus.unknown;
   AppUser? currentUser;
   String? pendingVerificationEmail;
+  void Function(Map<String, dynamic>?)? onSettingsLoaded;
+
+  AuthProvider() {
+    ApiClient.onUnauthorized = forceLogout;
+  }
 
   /// Restores session on app startup and prevents auto-logout when app is closed
   Future<void> tryRestoreSession() async {
     try {
       if (kIsWeb) {
         final uri = Uri.base;
+        final codeParam = uri.queryParameters['code'];
+        if (codeParam != null && codeParam.isNotEmpty) {
+          scrubAuthParamsFromUrl();
+          final exchangeResult = await _api.safeCall(
+            () => _api.dio.post('/auth/google/exchange', data: {'code': codeParam}),
+          );
+          if (exchangeResult.success && exchangeResult.data != null) {
+            final persisted = await _persistLogin(exchangeResult.data!);
+            if (persisted) return;
+          }
+        }
+
         final tokenParam = uri.queryParameters['token'];
         final userParam = uri.queryParameters['user'];
-
         if (tokenParam != null && tokenParam.isNotEmpty) {
           await SecureStorageService.saveToken(tokenParam);
           if (userParam != null && userParam.isNotEmpty) {
@@ -31,8 +50,12 @@ class AuthProvider extends ChangeNotifier {
               final userMap = jsonDecode(userParam) as Map<String, dynamic>;
               currentUser = AppUser.fromJson(userMap);
               await LocalDatabase.putCache('current_user', jsonEncode(currentUser!.toJson()));
+              if (userMap['settings'] is Map<String, dynamic>) {
+                onSettingsLoaded?.call(userMap['settings'] as Map<String, dynamic>);
+              }
             } catch (_) {}
           }
+          scrubAuthParamsFromUrl();
           status = AuthStatus.authenticated;
           notifyListeners();
           return;
@@ -63,20 +86,22 @@ class AuthProvider extends ChangeNotifier {
       final result = await _api.safeCall(() => _api.dio.get('/auth/me'));
       if (result.success && result.data != null) {
         final userData = result.data!['data']?['user'] ?? result.data!['user'];
-        if (userData != null) {
-          final user = AppUser.fromJson(userData as Map<String, dynamic>);
+        if (userData is Map<String, dynamic>) {
+          final user = AppUser.fromJson(userData);
           currentUser = user;
           await LocalDatabase.putCache('current_user', jsonEncode(user.toJson()));
+          if (userData['settings'] is Map<String, dynamic>) {
+            onSettingsLoaded?.call(userData['settings'] as Map<String, dynamic>);
+          }
           status = AuthStatus.authenticated;
           notifyListeners();
         }
-      } else if (result.message.contains('401') || result.data?['message']?.toString().contains('Unauthenticated') == true) {
-        await logout();
-      } else {
-        if (currentUser != null) {
-          status = AuthStatus.authenticated;
-          notifyListeners();
-        }
+      } else if (result.message.contains('401') ||
+          result.data?['message']?.toString().contains('Unauthenticated') == true) {
+        await forceLogout();
+      } else if (currentUser != null) {
+        status = AuthStatus.authenticated;
+        notifyListeners();
       }
     } catch (e) {
       if (currentUser != null) {
@@ -205,6 +230,8 @@ class AuthProvider extends ChangeNotifier {
     required String lastName,
     String? username,
     String? filePath,
+    Uint8List? fileBytes,
+    String? fileName,
   }) async {
     final formMap = <String, dynamic>{
       'first_name': firstName,
@@ -212,7 +239,12 @@ class AuthProvider extends ChangeNotifier {
       if (username != null && username.isNotEmpty) 'username': username,
     };
 
-    if (filePath != null && filePath.isNotEmpty) {
+    if (fileBytes != null) {
+      formMap['profile_photo'] = MultipartFile.fromBytes(
+        fileBytes,
+        filename: fileName ?? 'profile.jpg',
+      );
+    } else if (filePath != null && filePath.isNotEmpty) {
       formMap['profile_photo'] = await MultipartFile.fromFile(filePath);
     }
 
@@ -273,6 +305,9 @@ class AuthProvider extends ChangeNotifier {
 
       await SecureStorageService.saveToken(token);
       await LocalDatabase.putCache('current_user', jsonEncode(user.toJson()));
+      if (userMap['settings'] is Map<String, dynamic>) {
+        onSettingsLoaded?.call(userMap['settings'] as Map<String, dynamic>);
+      }
 
       currentUser = user;
       status = AuthStatus.authenticated;
@@ -291,13 +326,17 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
-    // Local logout must never depend on the server being online.  Previously
-    // this awaited the API request first, leaving the user stuck on the
-    // settings page while a disconnected server timed out.
+    try {
+      await _api.dio.post('/auth/logout').timeout(const Duration(seconds: 3));
+    } catch (_) {}
+    await forceLogout();
+  }
+
+  Future<void> forceLogout() async {
+    try {
+      await RealtimeService().disconnect();
+    } catch (_) {}
     await SecureStorageService.clearToken();
-    // The cache write must never abort logout either: on web the sqflite
-    // database is unavailable, so a throw here used to kill logout before
-    // the status changed and left the Log Out button dead.
     try {
       await LocalDatabase.putCache('current_user', '');
     } catch (_) {}

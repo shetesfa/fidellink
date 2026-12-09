@@ -14,6 +14,14 @@ return [
         'redirect' => env('GOOGLE_REDIRECT_URI'),
     ],
 
+    'resend' => [
+        'key' => env('RESEND_KEY'),
+    ],
+
+    'brevo' => [
+        'key' => env('BREVO_API_KEY'),
+    ],
+
     // Added in a later stage (AI assistant) - listed now so .env is ready
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),

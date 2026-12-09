@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'api_config.dart';
 import 'secure_storage.dart';
 
@@ -15,6 +16,7 @@ class ApiResult<T> {
 class ApiClient {
   static final ApiClient _instance = ApiClient._internal();
   factory ApiClient() => _instance;
+  static VoidCallback? onUnauthorized;
 
   late final Dio dio;
 
@@ -36,10 +38,10 @@ class ApiClient {
         handler.next(options);
       },
       onError: (error, handler) async {
-        // A 401 means the token is invalid/expired - clear it so the app
-        // knows to send the user back to the login screen.
+        // A 401 means the token is invalid/expired - clear it and notify AuthProvider.
         if (error.response?.statusCode == 401) {
           await SecureStorageService.clearToken();
+          onUnauthorized?.call();
         }
         handler.next(error);
       },
@@ -54,7 +56,13 @@ class ApiClient {
   ) async {
     try {
       final response = await call();
-      final body = response.data as Map<String, dynamic>;
+      if (response.data is! Map) {
+        return ApiResult(
+          success: false,
+          message: 'Unexpected response format from server.',
+        );
+      }
+      final body = Map<String, dynamic>.from(response.data as Map);
       return ApiResult(
         success: body['success'] ?? true,
         data: body,

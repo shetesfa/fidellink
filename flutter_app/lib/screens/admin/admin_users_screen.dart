@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../core/string_helpers.dart';
 
 class AdminUsersScreen extends StatefulWidget {
   const AdminUsersScreen({super.key});
@@ -111,7 +112,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                   return ListTile(
                     leading: CircleAvatar(
                       backgroundColor: isActive ? null : Colors.grey,
-                      child: Text((u['first_name'] as String).isNotEmpty ? u['first_name'][0] : '?'),
+                      child: Text(safeInitial(u['first_name'], '?')),
                     ),
                     title: Text('${u['first_name']} ${u['last_name']}'),
                     subtitle: Text('${u['email']} • ${u['role']?['name'] ?? ''}'),

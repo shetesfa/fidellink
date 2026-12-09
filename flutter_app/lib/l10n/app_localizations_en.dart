@@ -9,7 +9,7 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get appName => 'EduLink';
+  String get appName => 'FidelLink';
 
   @override
   String get login => 'Log in';
@@ -247,4 +247,85 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get close => 'Close';
+
+  @override
+  String get study => 'Study';
+
+  @override
+  String get packs => 'Packs';
+
+  @override
+  String get ai => 'AI';
+
+  @override
+  String get studyRooms => 'Study Rooms';
+
+  @override
+  String get gradePacks => 'Offline Grade Packs';
+
+  @override
+  String get aiTutor => 'AI Tutor';
+
+  @override
+  String get analytics => 'Analytics';
+
+  @override
+  String get groupAssignments => 'Group Assignments';
+
+  @override
+  String get goodMorning => 'Good morning';
+
+  @override
+  String get goodAfternoon => 'Good afternoon';
+
+  @override
+  String get goodEvening => 'Good evening';
+
+  @override
+  String get classesJoined => 'Classes Joined';
+
+  @override
+  String get lessonsViewedLabel => 'Lessons Viewed';
+
+  @override
+  String get assignmentsDone => 'Assignments Done';
+
+  @override
+  String get quizAverage => 'Quiz Average';
+
+  @override
+  String get continueLearning => 'Continue Learning';
+
+  @override
+  String get thisWeek => 'This Week';
+
+  @override
+  String get recentNotifications => 'Recent Notifications';
+
+  @override
+  String get allClasses => 'All classes';
+
+  @override
+  String get browseClasses => 'Browse classes';
+
+  @override
+  String get retry => 'Retry';
+
+  @override
+  String get profile => 'Profile';
+
+  @override
+  String get editProfile => 'Edit Profile';
+
+  @override
+  String get changePhoto => 'Change Profile Photo';
+
+  @override
+  String get ethiopianCalendar => 'Ethiopian Calendar';
+
+  @override
+  String get about => 'About';
+
+  @override
+  String get noActivityYet => 'No activity recorded this week';
 }

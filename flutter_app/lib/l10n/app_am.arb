@@ -1,7 +1,7 @@
 {
   "@@locale": "am",
 
-  "appName": "ኤድዩሊንክ",
+  "appName": "ፊደልሊንክ",
   "login": "ግባ",
   "logout": "ውጣ",
   "email": "ኢሜይል",
@@ -91,5 +91,33 @@
   "cancel": "ሰርዝ",
   "save": "አስቀምጥ",
   "delete": "አጥፋ",
-  "close": "ዝጋ"
+  "close": "ዝጋ",
+
+  "study": "ጥናት",
+  "packs": "ጥቅሎች",
+  "ai": "AI",
+  "studyRooms": "የጥናት ክፍሎች",
+  "gradePacks": "ከመስመር ውጭ የክፍል ጥቅሎች",
+  "aiTutor": "AI አስተማሪ",
+  "analytics": "ትንታኔ",
+  "groupAssignments": "የቡድን ስራዎች",
+  "goodMorning": "እንደምን አደሩ",
+  "goodAfternoon": "እንደምን ዋሉ",
+  "goodEvening": "እንደምን አመሹ",
+  "classesJoined": "የገቡባቸው ክፍሎች",
+  "lessonsViewedLabel": "የታዩ ትምህርቶች",
+  "assignmentsDone": "የተሰሩ የቤት ስራዎች",
+  "quizAverage": "አማካይ የፈተና ውጤት",
+  "continueLearning": "መማር ይቀጥሉ",
+  "thisWeek": "በዚህ ሳምንት",
+  "recentNotifications": "የቅርብ ጊዜ ማሳወቂያዎች",
+  "allClasses": "ሁሉም ክፍሎች",
+  "browseClasses": "ክፍሎችን ይመልከቱ",
+  "retry": "እንደገና ሞክር",
+  "profile": "መገለጫ",
+  "editProfile": "መገለጫ አስተካክል",
+  "changePhoto": "የመገለጫ ፎቶ ቀይር",
+  "ethiopianCalendar": "የኢትዮጵያ ቀን መቁጠሪያ",
+  "about": "ስለ መተግበሪያው",
+  "noActivityYet": "በዚህ ሳምንት የተመዘገበ እንቅስቃሴ የለም"
 }

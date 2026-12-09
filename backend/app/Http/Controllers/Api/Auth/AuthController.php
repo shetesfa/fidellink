@@ -49,10 +49,8 @@ class AuthController extends Controller
         try {
             $user->notify(new OtpNotification($otp, 'verify_email'));
         } catch (\Throwable $e) {
-            \Log::warning("Email send failed for {$user->email}, OTP is {$otp}: " . $e->getMessage());
+            \Log::warning("Email send failed for user {$user->id}: " . $e->getMessage());
         }
-
-        \Log::info("OTP generated for {$user->email}: {$otp}");
 
         return response()->json([
             'success' => true,
@@ -72,13 +70,16 @@ class AuthController extends Controller
             return response()->json(['success' => false, 'message' => 'This email is already verified.'], 422);
         }
 
+        if (!$user->canResendOtp()) {
+            return response()->json(['success' => false, 'message' => 'Please wait before requesting another verification code.'], 429);
+        }
+
         $otp = $user->generateOtp();
-        \Log::info("Resent OTP for {$user->email}: {$otp}");
 
         try {
             $user->notify(new OtpNotification($otp, 'verify_email'));
         } catch (\Throwable $e) {
-            \Log::warning("Email send failed for {$user->email}, OTP is {$otp}: " . $e->getMessage());
+            \Log::warning("Email send failed for user {$user->id}: " . $e->getMessage());
         }
 
         return response()->json([
@@ -175,13 +176,16 @@ class AuthController extends Controller
             return response()->json(['success' => false, 'message' => 'Please verify your email before requesting a login code.'], 403);
         }
 
+        if (!$user->canResendOtp()) {
+            return response()->json(['success' => false, 'message' => 'Please wait before requesting another login code.'], 429);
+        }
+
         $otp = $user->generateOtp();
-        \Log::info("OTP generated for {$user->email}: {$otp}");
 
         try {
             $user->notify(new OtpNotification($otp, 'login'));
         } catch (\Throwable $e) {
-            \Log::warning("Email send failed for {$user->email}, OTP is {$otp}: " . $e->getMessage());
+            \Log::warning("Email send failed for user {$user->id}: " . $e->getMessage());
         }
 
         return response()->json([
@@ -239,12 +243,11 @@ class AuthController extends Controller
         $user = User::where('email', $request->email)->firstOrFail();
 
         $token = $user->generatePasswordResetToken();
-        \Log::info("Password reset code generated for {$user->email}: {$token}");
 
         try {
             $user->notify(new PasswordResetNotification($token));
         } catch (\Throwable $e) {
-            \Log::warning("Password reset email send failed for {$user->email}, code is {$token}: " . $e->getMessage());
+            \Log::warning("Password reset email send failed for user {$user->id}: " . $e->getMessage());
         }
 
         return response()->json([
@@ -308,6 +311,15 @@ class AuthController extends Controller
      */
     public function updateRole(Request $request)
     {
+        $user = $request->user();
+
+        if ($user->role_selected_at !== null || !in_array((int) $user->role_id, [Role::GUEST, Role::STUDENT], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Role selection is only allowed during onboarding.',
+            ], 403);
+        }
+
         $data = $request->validate([
             'role'            => ['required', 'in:student,teacher'],
             'education_level' => ['nullable', 'in:primary,high_school,college'],
@@ -316,7 +328,10 @@ class AuthController extends Controller
         ]);
 
         $roleId = $data['role'] === 'teacher' ? Role::TEACHER : Role::STUDENT;
-        $updates = ['role_id' => $roleId];
+        $updates = [
+            'role_id' => $roleId,
+            'role_selected_at' => now(),
+        ];
         if (array_key_exists('education_level', $data) && $data['education_level'] !== null) {
             $updates['education_level'] = $data['education_level'];
         }
@@ -327,12 +342,12 @@ class AuthController extends Controller
             $updates['department'] = $data['department'];
         }
 
-        $request->user()->update($updates);
+        $user->update($updates);
 
         return response()->json([
             'success' => true,
             'message' => 'Role updated successfully.',
-            'data' => ['user' => $request->user()->fresh()->load('role', 'settings')],
+            'data' => ['user' => $user->fresh()->load('role', 'settings')],
         ]);
     }
 

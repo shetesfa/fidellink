@@ -1,6 +1,7 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:webview_flutter/webview_flutter.dart';
+import 'lab_webview_platform_stub.dart'
+    if (dart.library.html) 'lab_webview_platform_web.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  LAB WEBVIEW SCREEN — loads local HTML assets for 3D science labs
@@ -27,7 +28,7 @@ class LabWebViewScreen extends StatefulWidget {
 
 class _LabWebViewScreenState extends State<LabWebViewScreen>
     with SingleTickerProviderStateMixin {
-  late WebViewController _controller;
+  late LabPlatformController _controller;
   bool _loading = true;
   bool _hasError = false;
   int _activeTab = 0;
@@ -63,25 +64,35 @@ class _LabWebViewScreenState extends State<LabWebViewScreen>
   }
 
   void _initWebView(String assetPath) {
-    _controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0xFF0A0A1A))
-      ..setNavigationDelegate(NavigationDelegate(
-        onPageStarted: (_) => setState(() { _loading = true; _hasError = false; }),
-        onPageFinished: (_) => setState(() => _loading = false),
-        onWebResourceError: (err) {
-          // Ignore sub-resource errors (fonts etc.) — only flag navigation errors
-          if (err.isForMainFrame == true) {
-            setState(() { _loading = false; _hasError = true; });
-          }
-        },
-      ))
-      ..loadFlutterAsset(assetPath);
+    _controller = LabPlatformController.create(
+      assetPath: assetPath,
+      onStarted: () {
+        if (!mounted) return;
+        setState(() {
+          _loading = true;
+          _hasError = false;
+        });
+      },
+      onFinished: () {
+        if (!mounted) return;
+        setState(() => _loading = false);
+      },
+      onError: () {
+        if (!mounted) return;
+        setState(() {
+          _loading = false;
+          _hasError = true;
+        });
+      },
+    );
   }
 
   void _loadTab(int index) {
-    setState(() { _loading = true; _hasError = false; });
-    _controller.loadFlutterAsset(_allTabs[index].assetPath);
+    setState(() {
+      _loading = true;
+      _hasError = false;
+    });
+    _controller.loadAsset(_allTabs[index].assetPath);
   }
 
   @override
@@ -98,13 +109,8 @@ class _LabWebViewScreenState extends State<LabWebViewScreen>
       appBar: _buildAppBar(tabs),
       body: Stack(
         children: [
-          // WebView
-          WebViewWidget(controller: _controller),
-
-          // Loading shimmer overlay
+          _controller.buildView(),
           if (_loading) _buildLoadingOverlay(),
-
-          // Error overlay
           if (_hasError) _buildErrorOverlay(),
         ],
       ),
@@ -112,6 +118,10 @@ class _LabWebViewScreenState extends State<LabWebViewScreen>
   }
 
   PreferredSizeWidget _buildAppBar(List<LabTab> tabs) {
+    final isDesktopOrWeb = kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS);
+
     return AppBar(
       backgroundColor: const Color(0xFF0D0D24),
       foregroundColor: Colors.white,
@@ -146,10 +156,10 @@ class _LabWebViewScreenState extends State<LabWebViewScreen>
           onPressed: () => _loadTab(_activeTab),
           tooltip: 'Reload',
         ),
-        if (!Platform.isAndroid && !Platform.isIOS)
+        if (isDesktopOrWeb)
           IconButton(
             icon: const Icon(Icons.open_in_browser_rounded, size: 20),
-            onPressed: () {}, // desktop: could open in external browser
+            onPressed: () {},
           ),
         const SizedBox(width: 4),
       ],

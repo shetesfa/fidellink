@@ -271,7 +271,7 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
                     child: _PageImageViewer(
                       imageUrl: imageUrl,
                       cropTop: (page['crop_top'] as num?)?.toDouble(),
-                      cropBottom: (page['crop_bottom'] as num?)?.toDouble(),
+                      cropBottom: (page['crop_bottom'] as num?)?.toDouble() ?? 1.0,
                     ),
                   ),
                 ),
@@ -548,7 +548,7 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
           body: _PageImageViewer(
             imageUrl: imageUrl,
             cropTop: (page['crop_top'] as num?)?.toDouble(),
-            cropBottom: (page['crop_bottom'] as num?)?.toDouble(),
+            cropBottom: (page['crop_bottom'] as num?)?.toDouble() ?? 1.0,
           ),
         ),
       ),
@@ -752,7 +752,7 @@ class _MessageBubble extends StatelessWidget {
               child: _CroppedPageImage(
                 imageUrl: page['image_url'] as String,
                 cropTop: (page['crop_top'] as num).toDouble(),
-                cropBottom: (page['crop_bottom'] as num).toDouble(),
+                cropBottom: (page['crop_bottom'] as num?)?.toDouble() ?? 1.0,
               ),
             ),
           ),

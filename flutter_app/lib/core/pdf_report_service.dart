@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -9,7 +10,20 @@ class PdfReportService {
     required Map<String, dynamic> progress,
     required int completionPercent,
   }) async {
-    final doc = pw.Document();
+    pw.ThemeData? theme;
+    try {
+      final fontData = await rootBundle.load('assets/fonts/NotoSansEthiopic-Regular.ttf');
+      final ethiopicFont = pw.Font.ttf(fontData);
+      theme = pw.ThemeData.withFont(
+        base: ethiopicFont,
+        bold: ethiopicFont,
+        italic: ethiopicFont,
+      );
+    } catch (_) {
+      theme = null;
+    }
+
+    final doc = pw.Document(theme: theme);
 
     doc.addPage(
       pw.Page(
@@ -20,7 +34,7 @@ class PdfReportService {
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
-                pw.Text('EduLink Report Card', style: const pw.TextStyle(fontSize: 24, fontWeight: pw.FontWeight.bold)),
+                pw.Text('FidelLink Report Card', style: const pw.TextStyle(fontSize: 24, fontWeight: pw.FontWeight.bold)),
                 pw.SizedBox(height: 4),
                 pw.Text('Generated ${DateTime.now().toLocal()}'.split('.')[0], style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
                 pw.Divider(height: 32),

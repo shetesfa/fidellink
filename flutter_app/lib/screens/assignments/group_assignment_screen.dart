@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/string_helpers.dart';
 import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../providers/auth_provider.dart';
@@ -312,7 +313,7 @@ class _GroupAssignmentScreenState extends State<GroupAssignmentScreen> {
                                       final memberName = m['user']?['first_name'] ?? 'Student';
                                       return Chip(
                                         avatar: CircleAvatar(
-                                          child: Text(memberName[0].toUpperCase(), style: const TextStyle(fontSize: 10)),
+                                          child: Text(safeInitial(memberName, 'M'), style: const TextStyle(fontSize: 10)),
                                         ),
                                         label: Text(memberName, style: const TextStyle(fontSize: 12)),
                                         visualDensity: VisualDensity.compact,

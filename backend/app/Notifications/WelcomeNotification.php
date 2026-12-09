@@ -18,9 +18,9 @@ class WelcomeNotification extends Notification
     public function toMail(object $notifiable): MailMessage
     {
         return (new MailMessage)
-            ->subject('Welcome to EduLink!')
+            ->subject('Welcome to FidelLink!')
             ->greeting("Welcome, {$notifiable->first_name}!")
-            ->line('Your EduLink account has been created successfully.')
+            ->line('Your FidelLink account has been created successfully.')
             ->line('Please check your inbox for a verification code to activate your account.');
     }
 }

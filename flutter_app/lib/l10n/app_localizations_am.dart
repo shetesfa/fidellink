@@ -9,7 +9,7 @@ class AppLocalizationsAm extends AppLocalizations {
   AppLocalizationsAm([String locale = 'am']) : super(locale);
 
   @override
-  String get appName => 'ኤድዩሊንክ';
+  String get appName => 'ፊደልሊንክ';
 
   @override
   String get login => 'ግባ';
@@ -247,4 +247,85 @@ class AppLocalizationsAm extends AppLocalizations {
 
   @override
   String get close => 'ዝጋ';
+
+  @override
+  String get study => 'ጥናት';
+
+  @override
+  String get packs => 'ጥቅሎች';
+
+  @override
+  String get ai => 'AI';
+
+  @override
+  String get studyRooms => 'የጥናት ክፍሎች';
+
+  @override
+  String get gradePacks => 'ከመስመር ውጭ የክፍል ጥቅሎች';
+
+  @override
+  String get aiTutor => 'AI አስተማሪ';
+
+  @override
+  String get analytics => 'ትንታኔ';
+
+  @override
+  String get groupAssignments => 'የቡድን ስራዎች';
+
+  @override
+  String get goodMorning => 'እንደምን አደሩ';
+
+  @override
+  String get goodAfternoon => 'እንደምን ዋሉ';
+
+  @override
+  String get goodEvening => 'እንደምን አመሹ';
+
+  @override
+  String get classesJoined => 'የገቡባቸው ክፍሎች';
+
+  @override
+  String get lessonsViewedLabel => 'የታዩ ትምህርቶች';
+
+  @override
+  String get assignmentsDone => 'የተሰሩ የቤት ስራዎች';
+
+  @override
+  String get quizAverage => 'አማካይ የፈተና ውጤት';
+
+  @override
+  String get continueLearning => 'መማር ይቀጥሉ';
+
+  @override
+  String get thisWeek => 'በዚህ ሳምንት';
+
+  @override
+  String get recentNotifications => 'የቅርብ ጊዜ ማሳወቂያዎች';
+
+  @override
+  String get allClasses => 'ሁሉም ክፍሎች';
+
+  @override
+  String get browseClasses => 'ክፍሎችን ይመልከቱ';
+
+  @override
+  String get retry => 'እንደገና ሞክር';
+
+  @override
+  String get profile => 'መገለጫ';
+
+  @override
+  String get editProfile => 'መገለጫ አስተካክል';
+
+  @override
+  String get changePhoto => 'የመገለጫ ፎቶ ቀይር';
+
+  @override
+  String get ethiopianCalendar => 'የኢትዮጵያ ቀን መቁጠሪያ';
+
+  @override
+  String get about => 'ስለ መተግበሪያው';
+
+  @override
+  String get noActivityYet => 'በዚህ ሳምንት የተመዘገበ እንቅስቃሴ የለም';
 }

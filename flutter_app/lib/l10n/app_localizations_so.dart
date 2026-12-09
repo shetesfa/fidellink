@@ -9,7 +9,7 @@ class AppLocalizationsSo extends AppLocalizations {
   AppLocalizationsSo([String locale = 'so']) : super(locale);
 
   @override
-  String get appName => 'EduLink';
+  String get appName => 'FidelLink';
 
   @override
   String get login => 'Soo gal';
@@ -248,4 +248,85 @@ class AppLocalizationsSo extends AppLocalizations {
 
   @override
   String get close => 'Xidh';
+
+  @override
+  String get study => 'Daraasad';
+
+  @override
+  String get packs => 'Xirmooyin';
+
+  @override
+  String get ai => 'AI';
+
+  @override
+  String get studyRooms => 'Qolalka Waxbarashada';
+
+  @override
+  String get gradePacks => 'Xirmooyinka Offline';
+
+  @override
+  String get aiTutor => 'Macallin AI';
+
+  @override
+  String get analytics => 'Falanqayn';
+
+  @override
+  String get groupAssignments => 'Shaqo Kooxeed';
+
+  @override
+  String get goodMorning => 'Subax wanaagsan';
+
+  @override
+  String get goodAfternoon => 'Galab wanaagsan';
+
+  @override
+  String get goodEvening => 'Fiid wanaagsan';
+
+  @override
+  String get classesJoined => 'Fasalada la galay';
+
+  @override
+  String get lessonsViewedLabel => 'Casharrada la arkay';
+
+  @override
+  String get assignmentsDone => 'Laylisyada la dhammeeyay';
+
+  @override
+  String get quizAverage => 'Celceliska Imtixaanka';
+
+  @override
+  String get continueLearning => 'Sii wad Waxbarashada';
+
+  @override
+  String get thisWeek => 'Toddobaadkan';
+
+  @override
+  String get recentNotifications => 'Ogeysiisyadii u dambeeyay';
+
+  @override
+  String get allClasses => 'Dhammaan fasalada';
+
+  @override
+  String get browseClasses => 'Eeg fasalada';
+
+  @override
+  String get retry => 'Isku day mar kale';
+
+  @override
+  String get profile => 'Astaan';
+
+  @override
+  String get editProfile => 'Wax ka beddel Astaanta';
+
+  @override
+  String get changePhoto => 'Beddel Sawirka';
+
+  @override
+  String get ethiopianCalendar => 'Kalandarka Itoobiya';
+
+  @override
+  String get about => 'Ku saabsan';
+
+  @override
+  String get noActivityYet => 'Wax dhaqdhaqaaq ah ma jiro toddobaadkan';
 }

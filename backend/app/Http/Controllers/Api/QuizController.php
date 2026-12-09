@@ -103,6 +103,10 @@ class QuizController extends Controller
         Gate::forUser($request->user())->authorize('view', $quiz->schoolClass);
 
         $isTeacher = Gate::forUser($request->user())->allows('manage', $quiz->schoolClass);
+        if (!$isTeacher && !$quiz->is_published) {
+            return response()->json(['success' => false, 'message' => 'Quiz not found.'], 404);
+        }
+
         $quiz->load('questions');
 
         if (!$isTeacher) {

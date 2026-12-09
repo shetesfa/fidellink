@@ -90,7 +90,7 @@ class DashboardController extends Controller
                 'classes' => $enrolledClasses->count(),
                 'lessons' => \App\Models\Lesson::whereIn('class_id', $classIds)->count(),
                 'assignments' => AssignmentSubmission::where('student_id', $user->id)->count(),
-                'avg_quiz' => (int) round($user->quizAttempts()->avg('score_percent') ?? 0),
+                'avg_quiz' => (int) round($user->quizAttempts()->avg('percentage') ?? 0),
             ],
             'enrolled_classes_count' => $enrolledClasses->count(),
             'classes' => $enrolledClasses,

@@ -226,10 +226,6 @@ class _TakeQuizScreenState extends State<TakeQuizScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.timeLimitMinutes != null) {
-      _remainingSeconds = widget.timeLimitMinutes! * 60;
-      _startTimer();
-    }
     _load();
   }
 
@@ -257,13 +253,23 @@ class _TakeQuizScreenState extends State<TakeQuizScreen> {
 
   Future<void> _load() async {
     final result = await _api.safeCall(() => _api.dio.get('/quizzes/${widget.quizId}/take'));
+    if (!mounted) return;
     if (result.success && result.data != null) {
-      setState(() => _questions = result.data!['questions'] ?? result.data!['data']?['questions'] ?? []);
+      setState(() {
+        _questions = result.data!['questions'] ?? result.data!['data']?['questions'] ?? [];
+        _isLoading = false;
+      });
+      if (_questions.isNotEmpty && widget.timeLimitMinutes != null) {
+        _remainingSeconds = widget.timeLimitMinutes! * 60;
+        _startTimer();
+      }
+    } else {
+      setState(() => _isLoading = false);
     }
-    setState(() => _isLoading = false);
   }
 
   Future<void> _submit() async {
+    _timer?.cancel();
     setState(() => _isSubmitting = true);
     final result = await _api.safeCall(() => _api.dio.post('/quizzes/${widget.quizId}/submit', data: {
           'answers': _answers.map((k, v) => MapEntry(k.toString(), v)),

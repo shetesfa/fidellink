@@ -152,6 +152,10 @@ class ClassController extends Controller
             return response()->json(['success' => false, 'message' => 'You are not a member of this class.'], 422);
         }
 
+        if ($enrollment->is_banned) {
+            return response()->json(['success' => false, 'message' => 'You have been removed from this class.'], 403);
+        }
+
         $enrollment->delete();
 
         return response()->json(['success' => true, 'message' => 'Left the class.']);

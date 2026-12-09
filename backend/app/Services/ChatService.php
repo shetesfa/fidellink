@@ -18,7 +18,9 @@ class ChatService
      */
     public function send(Request $request, int $senderId, ?int $receiverId, ?int $groupId): Message
     {
-        $existing = Message::where('client_message_id', $request->client_message_id)->first();
+        $existing = Message::where('sender_id', $senderId)
+            ->where('client_message_id', $request->client_message_id)
+            ->first();
         if ($existing) {
             return $existing;
         }

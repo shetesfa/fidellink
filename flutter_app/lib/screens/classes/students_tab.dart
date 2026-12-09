@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../core/string_helpers.dart';
 
 class StudentsTab extends StatefulWidget {
   final int classId;
@@ -49,7 +50,7 @@ class _StudentsTabState extends State<StudentsTab> {
                   child: ListTile(
                     leading: CircleAvatar(
                       child: Text(
-                        (student['first_name'] ?? '')[0].toUpperCase(),
+                        safeInitial(student['first_name'], 'S'),
                         style: const TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),

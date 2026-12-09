@@ -66,9 +66,11 @@ class StudyRoomController extends Controller
         ]);
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
         $room = StudyRoom::with(['members.user'])->findOrFail($id);
+        $this->ensureRoomMember($request, $room);
+
         return response()->json([
             'success' => true,
             'data' => $room
@@ -104,7 +106,7 @@ class StudyRoomController extends Controller
     public function leave(Request $request, $id)
     {
         $room = StudyRoom::findOrFail($id);
-        
+
         StudyRoomMember::where('study_room_id', $room->id)
             ->where('user_id', $request->user()->id)
             ->delete();
@@ -115,9 +117,12 @@ class StudyRoomController extends Controller
         ]);
     }
 
-    public function messages($id)
+    public function messages(Request $request, $id)
     {
-        $messages = StudyRoomMessage::where('study_room_id', $id)
+        $room = StudyRoom::findOrFail($id);
+        $this->ensureRoomMember($request, $room);
+
+        $messages = StudyRoomMessage::where('study_room_id', $room->id)
             ->with('user')
             ->orderBy('created_at', 'desc')
             ->paginate(50);
@@ -135,6 +140,7 @@ class StudyRoomController extends Controller
         ]);
 
         $room = StudyRoom::findOrFail($id);
+        $this->ensureRoomMember($request, $room);
 
         $message = StudyRoomMessage::create([
             'study_room_id' => $room->id,
@@ -148,7 +154,7 @@ class StudyRoomController extends Controller
             if ($question) {
                 $aiRouter = new AiRouterService();
                 $response = $aiRouter->ask($question, ['user_id' => $request->user()->id]);
-                
+
                 $aiResponse = StudyRoomMessage::create([
                     'study_room_id' => $room->id,
                     'user_id' => $request->user()->id,
@@ -165,5 +171,14 @@ class StudyRoomController extends Controller
                 'ai_response' => $aiResponse
             ]
         ]);
+    }
+
+    private function ensureRoomMember(Request $request, StudyRoom $room): void
+    {
+        $isMember = StudyRoomMember::where('study_room_id', $room->id)
+            ->where('user_id', $request->user()->id)
+            ->exists();
+
+        abort_unless($isMember, 403, 'You are not a member of this study room.');
     }
 }

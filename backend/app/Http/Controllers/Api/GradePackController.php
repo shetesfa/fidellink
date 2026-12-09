@@ -28,38 +28,11 @@ class GradePackController extends Controller
     public function import(Request $request): JsonResponse
     {
         $request->validate([
-            'file' => 'nullable|file|mimes:zip|max:51200', // up to 50MB
-            'path' => 'nullable|string', // or local path on PC server
+            'file' => 'required|file|mimes:zip|max:51200', // up to 50MB
         ]);
 
-        $zipPath = null;
-        $tempFile = false;
-
-        if ($request->hasFile('file')) {
-            $file = $request->file('file');
-            $zipPath = $file->getRealPath();
-        } elseif ($request->filled('path')) {
-            $candidate = $request->input('path');
-            if (File::exists($candidate)) {
-                $zipPath = $candidate;
-            } elseif (File::exists(base_path('../' . $candidate))) {
-                $zipPath = base_path('../' . $candidate);
-            }
-        }
-
-        if (!$zipPath || !File::exists($zipPath)) {
-            // Auto-check for default EduLink_Grade_9_Offline_Pack (1).zip or EduLink_Grade_9_Offline_Pack.zip in workspace
-            $defaultPacks = [
-                base_path('../EduLink_Grade_9_Offline_Pack (1).zip'),
-                base_path('../EduLink_Grade_9_Offline_Pack.zip'),
-            ];
-            foreach ($defaultPacks as $dp) {
-                if (File::exists($dp)) {
-                    $zipPath = $dp;
-                    break;
-                }
-            }
-        }
+        $file = $request->file('file');
+        $zipPath = $file->getRealPath();
 
         if (!$zipPath || !File::exists($zipPath)) {
             return response()->json([
@@ -74,6 +47,23 @@ class GradePackController extends Controller
                 'success' => false,
                 'message' => 'Failed to open ZIP archive.'
             ], 500);
+        }
+
+        // Validate all entries against Zip Slip traversal before extraction
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $entryName = $zip->getNameIndex($i);
+            $normalized = str_replace('\\', '/', $entryName);
+            if (
+                str_starts_with($normalized, '/') ||
+                preg_match('/^[a-zA-Z]:/', $normalized) ||
+                in_array('..', explode('/', $normalized), true)
+            ) {
+                $zip->close();
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Unsafe ZIP archive: path traversal detected.'
+                ], 422);
+            }
         }
 
         // Find manifest.json
@@ -106,8 +96,8 @@ class GradePackController extends Controller
             ], 422);
         }
 
-        $grade = $manifest['grade'] ?? 9;
-        $packName = $manifest['pack_name'] ?? "EduLink Grade {$grade} Offline Pack";
+        $grade = (int) ($manifest['grade'] ?? 9);
+        $packName = $manifest['pack_name'] ?? "FidelLink Grade {$grade} Offline Pack";
         $packId = 'g' . $grade . '_pack_' . md5($packName);
         $targetExtractDir = $this->packsDir . '/' . $packId;
 
@@ -116,8 +106,35 @@ class GradePackController extends Controller
         }
         File::makeDirectory($targetExtractDir, 0755, true);
 
-        // Extract ZIP
-        $zip->extractTo($targetExtractDir);
+        // Extract ZIP safely entry by entry with realpath containment check
+        $realTargetBase = realpath($targetExtractDir);
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $entryName = $zip->getNameIndex($i);
+            $normalized = ltrim(str_replace('\\', '/', $entryName), '/');
+            if ($normalized === '') {
+                continue;
+            }
+            $destPath = $realTargetBase . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $normalized);
+            if (str_ends_with($normalized, '/')) {
+                File::ensureDirectoryExists($destPath, 0755);
+                continue;
+            }
+            File::ensureDirectoryExists(dirname($destPath), 0755);
+            $realParent = realpath(dirname($destPath));
+            if ($realParent === false || !str_starts_with($realParent, $realTargetBase)) {
+                $zip->close();
+                File::deleteDirectory($targetExtractDir);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Unsafe ZIP archive: invalid extraction path.'
+                ], 422);
+            }
+            $stream = $zip->getStream($entryName);
+            if ($stream !== false) {
+                file_put_contents($destPath, $stream);
+                fclose($stream);
+            }
+        }
         $zip->close();
 
         // Save metadata
@@ -359,12 +376,19 @@ class GradePackController extends Controller
      */
     public function destroy(string $packId): JsonResponse
     {
-        $targetDir = $this->packsDir . '/' . $packId;
-        if (File::exists($targetDir)) {
-            File::deleteDirectory($targetDir);
-            return response()->json(['success' => true, 'message' => 'Grade Pack uninstalled successfully.']);
+        if (!preg_match('/^[a-zA-Z0-9_-]+$/', $packId)) {
+            return response()->json(['success' => false, 'message' => 'Invalid pack ID.'], 422);
         }
-        return response()->json(['success' => false, 'message' => 'Grade Pack not found.'], 404);
+
+        $baseDir = realpath($this->packsDir);
+        $targetDir = realpath($this->packsDir . DIRECTORY_SEPARATOR . $packId);
+
+        if ($baseDir === false || $targetDir === false || !str_starts_with($targetDir, $baseDir . DIRECTORY_SEPARATOR)) {
+            return response()->json(['success' => false, 'message' => 'Grade Pack not found.'], 404);
+        }
+
+        File::deleteDirectory($targetDir);
+        return response()->json(['success' => true, 'message' => 'Grade Pack uninstalled successfully.']);
     }
 
     // ── Private Helpers ──────────────────────────────────────────────────────

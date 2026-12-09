@@ -6,26 +6,28 @@ use App\Http\Controllers\Controller;
 use App\Models\SchoolClass;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 
 class AnalyticsController extends Controller
 {
     public function classPerformance(Request $request, $classId)
     {
         $class = SchoolClass::with(['students.quizAttempts.quiz', 'students.assignmentSubmissions.assignment'])->findOrFail($classId);
+        Gate::forUser($request->user())->authorize('manage', $class);
 
         $analytics = [];
 
         foreach ($class->students as $student) {
             $quizAttempts = $student->quizAttempts->filter(function ($attempt) use ($classId) {
-                return $attempt->quiz->class_id == $classId;
+                return $attempt->quiz && $attempt->quiz->class_id == $classId;
             })->sortByDesc('created_at')->values();
 
             $quizCount = $quizAttempts->count();
-            $quizAvg = $quizCount > 0 ? $quizAttempts->avg('score') : 0;
-            $latest5 = $quizAttempts->take(5)->pluck('score')->toArray();
+            $quizAvg = $quizCount > 0 ? $quizAttempts->avg('percentage') : 0;
+            $latest5 = $quizAttempts->take(5)->pluck('percentage')->toArray();
 
             $assignmentSubmissions = $student->assignmentSubmissions->filter(function ($sub) use ($classId) {
-                return $sub->assignment->class_id == $classId;
+                return $sub->assignment && $sub->assignment->class_id == $classId;
             });
             $assignmentCount = $assignmentSubmissions->count();
             $assignmentAvg = $assignmentCount > 0 ? $assignmentSubmissions->avg('score') : 0;
@@ -39,7 +41,7 @@ class AnalyticsController extends Controller
                 $status = 'first_time_low';
             } elseif ($quizCount >= 6) {
                 $last3 = array_slice($latest5, 0, 3);
-                $prev3 = $quizAttempts->slice(3, 3)->pluck('score')->toArray();
+                $prev3 = $quizAttempts->slice(3, 3)->pluck('percentage')->toArray();
                 if (count($last3) == 3 && count($prev3) == 3 && array_sum($last3) < array_sum($prev3)) {
                     $status = 'declining';
                 }

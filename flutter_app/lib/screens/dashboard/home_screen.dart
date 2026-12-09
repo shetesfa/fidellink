@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../l10n/app_localizations.dart';
 import 'dashboard_screen.dart';
 import '../classes/classes_list_screen.dart';
 import '../chat/conversations_screen.dart';
@@ -9,7 +10,6 @@ import '../admin/admin_home_screen.dart';
 import '../study_rooms/study_rooms_screen.dart';
 import '../grade_pack/grade_pack_screen.dart';
 import '../../providers/auth_provider.dart';
-
 import '../../widgets/offline_banner.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -21,8 +21,6 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
-  // Bumped each time the Home tab is selected so the dashboard reloads
-  // fresh data (it otherwise stays stale inside the IndexedStack).
   int _dashboardVersion = 0;
 
   void _onDestinationSelected(int i) {
@@ -34,6 +32,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final user = context.watch<AuthProvider>().currentUser;
     final role = user?.roleName ?? 'student';
     final isAdmin = role == 'school_admin' || role == 'super_admin' || role == 'admin';
@@ -51,8 +50,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (_index >= screens.length) _index = 0;
 
-    final mediaQuery = MediaQuery.of(context);
-    final isDesktop = mediaQuery.size.width >= 800;
+    final isDesktop = MediaQuery.sizeOf(context).width >= 900;
 
     if (isDesktop) {
       return Scaffold(
@@ -92,33 +90,31 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                             child: const Center(child: Text('🎓', style: TextStyle(fontSize: 24))),
                           ),
-                          ...[
-                            const SizedBox(width: 12),
-                            const Text('EduLink', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: Colors.white)),
-                          ],
+                          const SizedBox(width: 12),
+                          Text(l10n.appName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: Colors.white)),
                         ],
                       ),
                     ),
                     destinations: [
-                      const NavigationRailDestination(
-                        icon: Icon(Icons.dashboard_outlined),
-                        selectedIcon: Icon(Icons.dashboard, color: Color(0xFF7C3AED)),
-                        label: Text('Home'),
+                      NavigationRailDestination(
+                        icon: const Icon(Icons.dashboard_outlined),
+                        selectedIcon: const Icon(Icons.dashboard, color: Color(0xFF7C3AED)),
+                        label: Text(l10n.home),
                       ),
-                      const NavigationRailDestination(
-                        icon: Icon(Icons.class_outlined),
-                        selectedIcon: Icon(Icons.class_, color: Color(0xFF7C3AED)),
-                        label: Text('Classes'),
+                      NavigationRailDestination(
+                        icon: const Icon(Icons.class_outlined),
+                        selectedIcon: const Icon(Icons.class_, color: Color(0xFF7C3AED)),
+                        label: Text(l10n.classes),
                       ),
-                      const NavigationRailDestination(
-                        icon: Icon(Icons.groups_2_outlined),
-                        selectedIcon: Icon(Icons.groups_2, color: Color(0xFF7C3AED)),
-                        label: Text('Study'),
+                      NavigationRailDestination(
+                        icon: const Icon(Icons.groups_2_outlined),
+                        selectedIcon: const Icon(Icons.groups_2, color: Color(0xFF7C3AED)),
+                        label: Text(l10n.study),
                       ),
-                      const NavigationRailDestination(
-                        icon: Icon(Icons.inventory_2_outlined),
-                        selectedIcon: Icon(Icons.inventory_2, color: Color(0xFF7C3AED)),
-                        label: Text('Packs'),
+                      NavigationRailDestination(
+                        icon: const Icon(Icons.inventory_2_outlined),
+                        selectedIcon: const Icon(Icons.inventory_2, color: Color(0xFF7C3AED)),
+                        label: Text(l10n.packs),
                       ),
                       NavigationRailDestination(
                         icon: Container(
@@ -130,23 +126,23 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           child: const Center(child: Text('🤖', style: TextStyle(fontSize: 16))),
                         ),
-                        label: const Text('AI'),
+                        label: Text(l10n.ai),
                       ),
-                      const NavigationRailDestination(
-                        icon: Icon(Icons.chat_bubble_outline),
-                        selectedIcon: Icon(Icons.chat_bubble, color: Color(0xFF7C3AED)),
-                        label: Text('Chat'),
+                      NavigationRailDestination(
+                        icon: const Icon(Icons.chat_bubble_outline),
+                        selectedIcon: const Icon(Icons.chat_bubble, color: Color(0xFF7C3AED)),
+                        label: Text(l10n.chat),
                       ),
                       if (isAdmin)
-                        const NavigationRailDestination(
-                          icon: Icon(Icons.admin_panel_settings_outlined),
-                          selectedIcon: Icon(Icons.admin_panel_settings, color: Color(0xFF7C3AED)),
-                          label: Text('Admin'),
+                        NavigationRailDestination(
+                          icon: const Icon(Icons.admin_panel_settings_outlined),
+                          selectedIcon: const Icon(Icons.admin_panel_settings, color: Color(0xFF7C3AED)),
+                          label: Text(l10n.admin),
                         ),
-                      const NavigationRailDestination(
-                        icon: Icon(Icons.settings_outlined),
-                        selectedIcon: Icon(Icons.settings, color: Color(0xFF7C3AED)),
-                        label: Text('Settings'),
+                      NavigationRailDestination(
+                        icon: const Icon(Icons.settings_outlined),
+                        selectedIcon: const Icon(Icons.settings, color: Color(0xFF7C3AED)),
+                        label: Text(l10n.settings),
                       ),
                     ],
                   ),
@@ -167,6 +163,12 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
+    // Mobile NavigationBar is capped at 5 destinations: Home, Classes, AI, Chat, Settings
+    final settingsScreenIndex = screens.length - 1;
+    final mobileScreenIndices = [0, 1, 4, 5, settingsScreenIndex];
+    final mobileSelectedIndex = mobileScreenIndices.indexOf(_index);
+    final effectiveMobileIndex = mobileSelectedIndex >= 0 ? mobileSelectedIndex : 0;
+
     return Scaffold(
       body: Column(
         children: [
@@ -176,77 +178,57 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: _buildNavBar(isAdmin),
-    );
-  }
-
-  Widget _buildNavBar(bool isAdmin) {
-    return NavigationBar(
-      selectedIndex: _index,
-      onDestinationSelected: _onDestinationSelected,
-      backgroundColor: Colors.white,
-      indicatorColor: const Color(0xFFEDE9FE),
-      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-      height: 70,
-      destinations: [
-        const NavigationDestination(
-          icon: Icon(Icons.dashboard_outlined),
-          selectedIcon: Icon(Icons.dashboard, color: Color(0xFF7C3AED)),
-          label: 'Home',
-        ),
-        const NavigationDestination(
-          icon: Icon(Icons.class_outlined),
-          selectedIcon: Icon(Icons.class_, color: Color(0xFF7C3AED)),
-          label: 'Classes',
-        ),
-        const NavigationDestination(
-          icon: Icon(Icons.groups_2_outlined),
-          selectedIcon: Icon(Icons.groups_2, color: Color(0xFF7C3AED)),
-          label: 'Study',
-        ),
-        const NavigationDestination(
-          icon: Icon(Icons.inventory_2_outlined),
-          selectedIcon: Icon(Icons.inventory_2, color: Color(0xFF7C3AED)),
-          label: 'Packs',
-        ),
-        NavigationDestination(
-          icon: Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(colors: [Color(0xFF7C3AED), Color(0xFFA855F7)]),
-              borderRadius: BorderRadius.circular(12),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: effectiveMobileIndex,
+        onDestinationSelected: (mIdx) => _onDestinationSelected(mobileScreenIndices[mIdx]),
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        indicatorColor: const Color(0xFFEDE9FE),
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        height: 70,
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.dashboard_outlined),
+            selectedIcon: const Icon(Icons.dashboard, color: Color(0xFF7C3AED)),
+            label: l10n.home,
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.class_outlined),
+            selectedIcon: const Icon(Icons.class_, color: Color(0xFF7C3AED)),
+            label: l10n.classes,
+          ),
+          NavigationDestination(
+            icon: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(colors: [Color(0xFF7C3AED), Color(0xFFA855F7)]),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Center(child: Text('🤖', style: TextStyle(fontSize: 16))),
             ),
-            child: const Center(child: Text('🤖', style: TextStyle(fontSize: 18))),
-          ),
-          selectedIcon: Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(colors: [Color(0xFF5B21B6), Color(0xFF7C3AED)]),
-              borderRadius: BorderRadius.circular(12),
+            selectedIcon: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(colors: [Color(0xFF5B21B6), Color(0xFF7C3AED)]),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Center(child: Text('🤖', style: TextStyle(fontSize: 16))),
             ),
-            child: const Center(child: Text('🤖', style: TextStyle(fontSize: 18))),
+            label: l10n.ai,
           ),
-          label: 'AI',
-        ),
-        const NavigationDestination(
-          icon: Icon(Icons.chat_bubble_outline),
-          selectedIcon: Icon(Icons.chat_bubble, color: Color(0xFF7C3AED)),
-          label: 'Chat',
-        ),
-        if (isAdmin)
-          const NavigationDestination(
-            icon: Icon(Icons.admin_panel_settings_outlined),
-            selectedIcon: Icon(Icons.admin_panel_settings, color: Color(0xFF7C3AED)),
-            label: 'Admin',
+          NavigationDestination(
+            icon: const Icon(Icons.chat_bubble_outline),
+            selectedIcon: const Icon(Icons.chat_bubble, color: Color(0xFF7C3AED)),
+            label: l10n.chat,
           ),
-        const NavigationDestination(
-          icon: Icon(Icons.settings_outlined),
-          selectedIcon: Icon(Icons.settings, color: Color(0xFF7C3AED)),
-          label: 'Settings',
-        ),
-      ],
+          NavigationDestination(
+            icon: const Icon(Icons.settings_outlined),
+            selectedIcon: const Icon(Icons.settings, color: Color(0xFF7C3AED)),
+            label: l10n.settings,
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,7 +1,7 @@
 {
   "@@locale": "en",
 
-  "appName": "EduLink",
+  "appName": "FidelLink",
   "login": "Log in",
   "logout": "Log out",
   "email": "Email",
@@ -91,5 +91,33 @@
   "cancel": "Cancel",
   "save": "Save",
   "delete": "Delete",
-  "close": "Close"
+  "close": "Close",
+
+  "study": "Study",
+  "packs": "Packs",
+  "ai": "AI",
+  "studyRooms": "Study Rooms",
+  "gradePacks": "Offline Grade Packs",
+  "aiTutor": "AI Tutor",
+  "analytics": "Analytics",
+  "groupAssignments": "Group Assignments",
+  "goodMorning": "Good morning",
+  "goodAfternoon": "Good afternoon",
+  "goodEvening": "Good evening",
+  "classesJoined": "Classes Joined",
+  "lessonsViewedLabel": "Lessons Viewed",
+  "assignmentsDone": "Assignments Done",
+  "quizAverage": "Quiz Average",
+  "continueLearning": "Continue Learning",
+  "thisWeek": "This Week",
+  "recentNotifications": "Recent Notifications",
+  "allClasses": "All classes",
+  "browseClasses": "Browse classes",
+  "retry": "Retry",
+  "profile": "Profile",
+  "editProfile": "Edit Profile",
+  "changePhoto": "Change Profile Photo",
+  "ethiopianCalendar": "Ethiopian Calendar",
+  "about": "About",
+  "noActivityYet": "No activity recorded this week"
 }

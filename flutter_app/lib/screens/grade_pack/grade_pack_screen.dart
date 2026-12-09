@@ -1,5 +1,10 @@
+import 'dart:convert';
+import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../core/local_database.dart';
 
 const _purple  = Color(0xFF7C3AED);
 const _purpleL = Color(0xFFA855F7);
@@ -23,7 +28,7 @@ class _GradePackScreenState extends State<GradePackScreen> {
   final _api = ApiClient();
   bool _loading = false;
   List<Map<String, dynamic>> _packs = [];
-  final int _selectedGrade = 9;
+  int _selectedGrade = 9;
   String _selectedSubject = 'mathematics';
   List<Map<String, dynamic>> _units = [];
   bool _loadingUnit = false;
@@ -43,30 +48,63 @@ class _GradePackScreenState extends State<GradePackScreen> {
 
   Future<void> _loadPacks() async {
     setState(() => _loading = true);
+    try {
+      final cached = await LocalDatabase.getCache('grade_packs_list');
+      if (cached != null && cached.isNotEmpty && mounted) {
+        final decoded = jsonDecode(cached);
+        if (decoded is List) {
+          _packs = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        }
+      }
+    } catch (_) {}
+
     final res = await _api.safeCall(() => _api.dio.get('/grade-packs'));
     if (!mounted) return;
     if (res.success && res.data != null) {
-      final list = (res.data!['packs'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      final list = (res.data!['packs'] as List?)
+              ?.map((e) => Map<String, dynamic>.from(e as Map))
+              .toList() ??
+          [];
+      await LocalDatabase.putCache('grade_packs_list', jsonEncode(list));
+      if (!mounted) return;
       setState(() {
         _packs = list;
         _loading = false;
       });
       if (_packs.isNotEmpty) {
         _loadSubjectUnits();
-      } else {
-        // Auto import local default pack if not installed
-        _importPack();
       }
     } else {
       setState(() => _loading = false);
+      if (_packs.isNotEmpty) {
+        _loadSubjectUnits();
+      }
     }
   }
 
-  Future<void> _importPack([String? path]) async {
+  Future<void> _importPack() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['zip'],
+      withData: kIsWeb,
+    );
+    final file = picked?.files.single;
+    if (file == null || (file.bytes == null && file.path == null)) return;
+
+    if (!mounted) return;
     setState(() => _loading = true);
-    final res = await _api.safeCall(() => _api.dio.post('/grade-packs/import', data: {
-      if (path != null) 'path': path,
-    }));
+
+    final MultipartFile multipart;
+    if (file.bytes != null) {
+      multipart = MultipartFile.fromBytes(file.bytes!, filename: file.name);
+    } else {
+      multipart = await MultipartFile.fromFile(file.path!, filename: file.name);
+    }
+
+    final res = await _api.safeCall(() => _api.dio.post(
+          '/grade-packs/import',
+          data: FormData.fromMap({'file': multipart}),
+        ));
     if (!mounted) return;
     if (res.success) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -83,23 +121,39 @@ class _GradePackScreenState extends State<GradePackScreen> {
 
   Future<void> _loadSubjectUnits() async {
     setState(() => _loadingUnit = true);
+    final cacheKey = 'grade_pack_units_${_selectedGrade}_$_selectedSubject';
+    try {
+      final cached = await LocalDatabase.getCache(cacheKey);
+      if (cached != null && cached.isNotEmpty && mounted) {
+        final decoded = jsonDecode(cached);
+        if (decoded is List) {
+          setState(() {
+            _units = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          });
+        }
+      }
+    } catch (_) {}
+
     final res = await _api.safeCall(() => _api.dio.get('/grade-packs/$_selectedGrade/$_selectedSubject/units'));
     if (!mounted) return;
     if (res.success && res.data != null) {
-      final list = (res.data!['units'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      final list = (res.data!['units'] as List?)
+              ?.map((e) => Map<String, dynamic>.from(e as Map))
+              .toList() ??
+          [];
+      await LocalDatabase.putCache(cacheKey, jsonEncode(list));
+      if (!mounted) return;
       setState(() {
         _units = list;
         _loadingUnit = false;
       });
     } else {
-      setState(() {
-        _units = [];
-        _loadingUnit = false;
-      });
+      setState(() => _loadingUnit = false);
     }
   }
 
   Future<void> _openUnitStudy(int unitNum) async {
+    final cacheKey = 'grade_pack_unit_${_selectedGrade}_${_selectedSubject}_$unitNum';
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -111,8 +165,21 @@ class _GradePackScreenState extends State<GradePackScreen> {
     Navigator.of(context).pop();
 
     if (res.success && res.data != null) {
+      await LocalDatabase.putCache(cacheKey, jsonEncode(res.data!));
+      if (!mounted) return;
       _showUnitDetailModal(res.data!);
     } else {
+      try {
+        final cached = await LocalDatabase.getCache(cacheKey);
+        if (cached != null && cached.isNotEmpty && mounted) {
+          final decoded = jsonDecode(cached);
+          if (decoded is Map<String, dynamic>) {
+            _showUnitDetailModal(decoded);
+            return;
+          }
+        }
+      } catch (_) {}
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not load unit content.'), backgroundColor: _red),
       );
@@ -147,6 +214,8 @@ class _GradePackScreenState extends State<GradePackScreen> {
           : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               // ── Installed Pack Header Card
               _buildPackHeader(),
+              // ── Grade Selector Bar
+              _buildGradeSelector(),
               // ── Subject Selector Bar
               _buildSubjectSelector(),
               // ── Unit List
@@ -201,6 +270,36 @@ class _GradePackScreenState extends State<GradePackScreen> {
           const Text('✅ 100% Phone Offline Study Mode (No Internet Needed)', style: TextStyle(color: _green, fontSize: 10, fontWeight: FontWeight.w600)),
         ])),
       ]),
+    );
+  }
+
+  Widget _buildGradeSelector() {
+    return Container(
+      color: _card,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        children: [9, 10, 11, 12].map((g) {
+          final active = _selectedGrade == g;
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              label: Text('Grade $g'),
+              selected: active,
+              selectedColor: _purple,
+              backgroundColor: _card2,
+              labelStyle: TextStyle(
+                color: active ? Colors.white : _text2,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+              ),
+              onSelected: (_) {
+                setState(() => _selectedGrade = g);
+                _loadSubjectUnits();
+              },
+            ),
+          );
+        }).toList(),
+      ),
     );
   }
 

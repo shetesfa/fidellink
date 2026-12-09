@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
+import '../../core/string_helpers.dart';
 import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../providers/auth_provider.dart';
@@ -235,7 +236,7 @@ class _StudyRoomChatScreenState extends State<StudyRoomChatScreen> {
             CircleAvatar(
               radius: 16,
               backgroundColor: const Color(0xFF7C3AED).withValues(alpha: 0.1),
-              child: Text(senderName.isNotEmpty ? senderName[0].toUpperCase() : 'S', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED))),
+              child: Text(safeInitial(senderName, 'S'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED))),
             ),
             const SizedBox(width: 8),
           ],

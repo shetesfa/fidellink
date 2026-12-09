@@ -9,7 +9,7 @@ class AppLocalizationsAr extends AppLocalizations {
   AppLocalizationsAr([String locale = 'ar']) : super(locale);
 
   @override
-  String get appName => 'EduLink';
+  String get appName => 'FidelLink';
 
   @override
   String get login => 'تسجيل الدخول';
@@ -247,4 +247,85 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get close => 'إغلاق';
+
+  @override
+  String get study => 'دراسة';
+
+  @override
+  String get packs => 'الحزم';
+
+  @override
+  String get ai => 'AI';
+
+  @override
+  String get studyRooms => 'غرف الدراسة';
+
+  @override
+  String get gradePacks => 'حزم بدون إنترنت';
+
+  @override
+  String get aiTutor => 'معلم AI';
+
+  @override
+  String get analytics => 'التحليلات';
+
+  @override
+  String get groupAssignments => 'واجبات جماعية';
+
+  @override
+  String get goodMorning => 'صباح الخير';
+
+  @override
+  String get goodAfternoon => 'مساء الخير';
+
+  @override
+  String get goodEvening => 'مساء النور';
+
+  @override
+  String get classesJoined => 'الفصول المنضم إليها';
+
+  @override
+  String get lessonsViewedLabel => 'الدروس المشاهدة';
+
+  @override
+  String get assignmentsDone => 'الواجبات المنجزة';
+
+  @override
+  String get quizAverage => 'متوسط الاختبارات';
+
+  @override
+  String get continueLearning => 'تابع التعلم';
+
+  @override
+  String get thisWeek => 'هذا الأسبوع';
+
+  @override
+  String get recentNotifications => 'الإشعارات الأخيرة';
+
+  @override
+  String get allClasses => 'كل الفصول';
+
+  @override
+  String get browseClasses => 'تصفح الفصول';
+
+  @override
+  String get retry => 'إعادة المحاولة';
+
+  @override
+  String get profile => 'الملف الشخصي';
+
+  @override
+  String get editProfile => 'تعديل الملف الشخصي';
+
+  @override
+  String get changePhoto => 'تغيير الصورة';
+
+  @override
+  String get ethiopianCalendar => 'التقويم الإثيوبي';
+
+  @override
+  String get about => 'حول التطبيق';
+
+  @override
+  String get noActivityYet => 'لا يوجد نشاط مسجل هذا الأسبوع';
 }

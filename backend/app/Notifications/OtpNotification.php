@@ -23,15 +23,15 @@ class OtpNotification extends Notification
     public function toMail(object $notifiable): MailMessage
     {
         $title = $this->purpose === 'verify_email'
-            ? 'Verify your EduLink email'
-            : 'Your EduLink login code';
+            ? 'Verify your FidelLink email'
+            : 'Your FidelLink login code';
 
         return (new MailMessage)
             ->subject($title)
             ->greeting("Hello {$notifiable->first_name},")
             ->line($this->purpose === 'verify_email'
                 ? 'Use the code below to verify your email address.'
-                : 'Use the code below to log in to EduLink.')
+                : 'Use the code below to log in to FidelLink.')
             ->line("Your code: {$this->otp}")
             ->line('This code expires in 10 minutes.')
             ->line('If you did not request this, you can safely ignore this email.');

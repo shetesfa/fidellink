@@ -2,6 +2,7 @@
 /node_modules
 /public/hot
 /public/storage
+/public/latest_otp.json
 /storage/*.key
 .env
 .env.backup

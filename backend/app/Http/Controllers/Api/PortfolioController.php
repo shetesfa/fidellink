@@ -121,9 +121,9 @@ class PortfolioController extends Controller
             $activities[] = ['type' => 'assignment', 'date' => $s->created_at];
         }
 
-        $recentLessons = \App\Models\LessonView::where('user_id', $user->id)->orderBy('created_at', 'desc')->take(10)->get();
+        $recentLessons = \App\Models\LessonView::where('user_id', $user->id)->orderBy('viewed_at', 'desc')->take(10)->get();
         foreach ($recentLessons as $l) {
-            $activities[] = ['type' => 'lesson', 'date' => $l->created_at];
+            $activities[] = ['type' => 'lesson', 'date' => $l->viewed_at];
         }
 
         usort($activities, function($a, $b) {

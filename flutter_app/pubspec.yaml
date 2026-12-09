@@ -69,6 +69,7 @@ flutter:
   assets:
     - .env
     - assets/models/
+    - assets/fonts/NotoSansEthiopic-Regular.ttf
     # ── 3D Science Lab Web Assets ──────────────────────────
     - web_assets/chemistry/periodic_table/index.html
     - web_assets/chemistry/periodic_table/css/

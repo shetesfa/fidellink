@@ -9,7 +9,7 @@ class AppLocalizationsTi extends AppLocalizations {
   AppLocalizationsTi([String locale = 'ti']) : super(locale);
 
   @override
-  String get appName => 'EduLink';
+  String get appName => 'ፊደልሊንክ';
 
   @override
   String get login => 'መግቢል';
@@ -247,4 +247,85 @@ class AppLocalizationsTi extends AppLocalizations {
 
   @override
   String get close => 'ዝጋ';
+
+  @override
+  String get study => 'መጽናዕቲ';
+
+  @override
+  String get packs => 'ጥቅላላት';
+
+  @override
+  String get ai => 'AI';
+
+  @override
+  String get studyRooms => 'ክፍልታት መጽናዕቲ';
+
+  @override
+  String get gradePacks => 'ካብ መስመር ወጻኢ ጥቅላላት';
+
+  @override
+  String get aiTutor => 'AI መምህር';
+
+  @override
+  String get analytics => 'ትንተና';
+
+  @override
+  String get groupAssignments => 'ናይ ጉጅለ ዕዮ';
+
+  @override
+  String get goodMorning => 'ከመይ ሓዲርኩም';
+
+  @override
+  String get goodAfternoon => 'ከመይ ውዒልኩም';
+
+  @override
+  String get goodEvening => 'ከመይ ኣምሲኹም';
+
+  @override
+  String get classesJoined => 'ዝተጸንበሩ ክፍልታት';
+
+  @override
+  String get lessonsViewedLabel => 'ዝተራእዩ ትምህርትታት';
+
+  @override
+  String get assignmentsDone => 'ዝተሰርሑ ዕዮ ገዛ';
+
+  @override
+  String get quizAverage => 'ማእከላይ ውጽኢት ፈተና';
+
+  @override
+  String get continueLearning => 'ምምሃር ቀጽል';
+
+  @override
+  String get thisWeek => 'ኣብዚ ሰሙን';
+
+  @override
+  String get recentNotifications => 'ናይ ቀረባ መፍለጥታት';
+
+  @override
+  String get allClasses => 'ኩሎም ክፍልታት';
+
+  @override
+  String get browseClasses => 'ክፍልታት ርአ';
+
+  @override
+  String get retry => 'ደጊምካ ፈትን';
+
+  @override
+  String get profile => 'መግለጺ';
+
+  @override
+  String get editProfile => 'መግለጺ ኣስተኻኽል';
+
+  @override
+  String get changePhoto => 'ስእሊ ቀይር';
+
+  @override
+  String get ethiopianCalendar => 'ናይ ኢትዮጵያ ዓውደ ኣዋርሕ';
+
+  @override
+  String get about => 'ብዛዕባ';
+
+  @override
+  String get noActivityYet => 'ኣብዚ ሰሙን ንጥፈት የለን';
 }

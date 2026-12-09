@@ -1,6 +1,7 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/api_client.dart';
+import '../../core/string_helpers.dart';
 import '../../providers/auth_provider.dart';
 import 'package:provider/provider.dart';
 
@@ -91,7 +92,7 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                         backgroundImage: user?.fullProfilePhotoUrl != null ? NetworkImage(user!.fullProfilePhotoUrl!) : null,
                         child: user?.fullProfilePhotoUrl == null
                             ? Text(
-                                user?.firstName.isNotEmpty == true ? user!.firstName[0].toUpperCase() : 'S',
+                                safeInitial(user?.firstName, 'S'),
                                 style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white),
                               )
                             : null,

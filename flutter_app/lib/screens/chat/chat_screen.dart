@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/chat_provider.dart';
+import '../../core/api_config.dart';
 import '../../core/connectivity_service.dart';
 import '../../core/realtime_service.dart';
 import '../../models/message.dart';
@@ -23,6 +25,8 @@ class _ChatScreenState extends State<ChatScreen> {
   late final ChatProvider _chatProvider;
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
+  ConnectivityService? _connectivityService;
+  int? _myId;
 
   @override
   void initState() {
@@ -30,13 +34,23 @@ class _ChatScreenState extends State<ChatScreen> {
     _chatProvider = ChatProvider(receiverId: widget.receiverId, groupId: widget.groupId);
 
     final auth = context.read<AuthProvider>();
-    _chatProvider.loadHistory(auth.currentUser!.id).then((_) => _scrollToBottom());
+    _myId = auth.currentUser?.id;
+    if (_myId != null) {
+      _chatProvider.loadHistory(_myId!).then((_) => _scrollToBottom());
+    }
 
     _subscribeRealtime();
+  }
 
-    // Whenever the connection comes back, automatically retry anything
-    // that was sent while offline - this is the "just works" offline part.
-    context.read<ConnectivityService>().addListener(_onConnectivityChanged);
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final connectivity = context.read<ConnectivityService>();
+    if (_connectivityService != connectivity) {
+      _connectivityService?.removeListener(_onConnectivityChanged);
+      _connectivityService = connectivity;
+      _connectivityService?.addListener(_onConnectivityChanged);
+    }
   }
 
   Future<void> _subscribeRealtime() async {
@@ -92,7 +106,15 @@ class _ChatScreenState extends State<ChatScreen> {
     final picked = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 80);
     if (picked == null) return;
 
-    final result = await _chatProvider.sendImageMessage(picked.path);
+    final result = kIsWeb
+        ? await _chatProvider.sendImageMessage(
+            bytes: await picked.readAsBytes(),
+            filename: picked.name,
+          )
+        : await _chatProvider.sendImageMessage(
+            filePath: picked.path,
+            filename: picked.name,
+          );
     if (!mounted) return;
     if (!result.success) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result.message)));
@@ -189,7 +211,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
-    context.read<ConnectivityService>().removeListener(_onConnectivityChanged);
+    _connectivityService?.removeListener(_onConnectivityChanged);
+    if (widget.groupId != null) {
+      RealtimeService().unsubscribe('private-group.${widget.groupId}');
+    } else if (_myId != null) {
+      RealtimeService().unsubscribe('private-chat.$_myId');
+    }
+    _messageController.dispose();
+    _scrollController.dispose();
+    _chatProvider.dispose();
     super.dispose();
   }
 
@@ -257,13 +287,31 @@ class _ChatScreenState extends State<ChatScreen> {
                             children: [
                               if (msg.isPinned)
                                 Icon(Icons.push_pin, size: 12, color: isMine ? Colors.white70 : Colors.black45),
-                              Text(
-                                msg.isDeleted
-                                    ? 'Message deleted'
-                                    : (msg.messageType == 'image' ? '📷 Photo' : (msg.body ?? '')),
-                                style: TextStyle(
-                                      color: isMine ? Colors.white : Colors.black87,
-                                      fontStyle: msg.isDeleted ? FontStyle.italic : FontStyle.normal)),
+                              if (!msg.isDeleted && msg.messageType == 'image' && ApiConfig.resolveMediaUrl(msg.mediaUrl) != null) ...[
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Image.network(
+                                    ApiConfig.resolveMediaUrl(msg.mediaUrl)!,
+                                    width: 220,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => Text(
+                                      '📷 Photo',
+                                      style: TextStyle(color: isMine ? Colors.white : Colors.black87),
+                                    ),
+                                  ),
+                                ),
+                                if (msg.body != null && msg.body!.isNotEmpty) const SizedBox(height: 6),
+                              ],
+                              if (msg.isDeleted || msg.messageType != 'image' || ApiConfig.resolveMediaUrl(msg.mediaUrl) == null || (msg.body != null && msg.body!.isNotEmpty))
+                                Text(
+                                  msg.isDeleted
+                                      ? 'Message deleted'
+                                      : (msg.messageType == 'image' && ApiConfig.resolveMediaUrl(msg.mediaUrl) == null
+                                          ? '📷 Photo'
+                                          : (msg.body ?? '')),
+                                  style: TextStyle(
+                                        color: isMine ? Colors.white : Colors.black87,
+                                        fontStyle: msg.isDeleted ? FontStyle.italic : FontStyle.normal)),
                               if (msg.isEdited && !msg.isDeleted)
                                 Text('edited', style: TextStyle(fontSize: 10, color: isMine ? Colors.white60 : Colors.black45)),
                               if (msg.reactions.isNotEmpty)

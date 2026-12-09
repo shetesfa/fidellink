@@ -238,7 +238,10 @@ class _RootRouterState extends State<_RootRouter> {
     super.initState();
     // Restore session after widget is built
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<AuthProvider>().tryRestoreSession();
+      final auth = context.read<AuthProvider>();
+      final settings = context.read<SettingsProvider>();
+      auth.onSettingsLoaded = settings.loadFromUserSettings;
+      auth.tryRestoreSession();
     });
   }
 

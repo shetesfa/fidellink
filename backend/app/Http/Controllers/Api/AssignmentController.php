@@ -105,9 +105,14 @@ class AssignmentController extends Controller
     {
         Gate::forUser($request->user())->authorize('view', $assignment->schoolClass);
 
+        $canManage = Gate::forUser($request->user())->allows('manage', $assignment->schoolClass);
+        if (!$canManage && !$assignment->is_published) {
+            return response()->json(['success' => false, 'message' => 'Assignment not found.'], 404);
+        }
+
         $data = ['assignment' => $assignment->load('files', 'teacher')];
 
-        if (!Gate::forUser($request->user())->allows('manage', $assignment->schoolClass)) {
+        if (!$canManage) {
             $data['my_submission'] = $assignment->submissions()
                 ->where('student_id', $request->user()->id)->with('files')->first();
         } else {
@@ -305,9 +310,16 @@ class AssignmentController extends Controller
 
     public function scoreGroup(Request $request, $groupId)
     {
-        $request->validate(['score' => 'required|numeric']);
         $group = \App\Models\AssignmentGroup::with('members')->findOrFail($groupId);
-        $assignment = Assignment::findOrFail($group->assignment_id);
+        $assignment = Assignment::with('schoolClass')->findOrFail($group->assignment_id);
+
+        Gate::forUser($request->user())->authorize('manage', $assignment->schoolClass);
+
+        $maxScore = $assignment->max_score ?? 100;
+        $request->validate([
+            'score' => ['required', 'numeric', 'min:0', 'max:' . $maxScore],
+            'feedback' => ['nullable', 'string'],
+        ]);
 
         foreach ($group->members as $member) {
             \App\Models\AssignmentSubmission::updateOrCreate(

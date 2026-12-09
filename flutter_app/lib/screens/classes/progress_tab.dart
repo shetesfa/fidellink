@@ -28,6 +28,7 @@ class _ProgressTabState extends State<ProgressTab> {
   Future<void> _load() async {
     setState(() => _isLoading = true);
     final result = await _api.safeCall(() => _api.dio.get('/classes/${widget.classId}/progress/me'));
+    if (!mounted) return;
     if (result.success && result.data != null) {
       setState(() => _data = result.data!['data']);
     }
@@ -54,8 +55,8 @@ class _ProgressTabState extends State<ProgressTab> {
     if (_isLoading) return const Center(child: CircularProgressIndicator());
     if (_data == null) return const Center(child: Text('No progress data yet.'));
 
-    final progress = _data!['progress'];
-    final completion = _data!['completion_percent'] as int;
+    final progress = (_data!['progress'] as Map?) ?? {};
+    final completion = (_data!['completion_percent'] as num?)?.toInt() ?? 0;
 
     return RefreshIndicator(
       onRefresh: _load,
