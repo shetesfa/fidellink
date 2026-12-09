@@ -50,6 +50,9 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
     'All', 'Mathematics', 'Biology', 'Chemistry', 'Physics',
     'English', 'History', 'Geography', 'Economics',
     'Citizenship', 'Social Studies', 'Information Technology',
+    'General Science',
+    'ICT', 'Automotive_Technology', 'Electrical', 'Manufacturing',
+    'Business', 'Hotel&turism', 'Textile&garment',
   ];
 
   static const _quickActions = [
@@ -388,7 +391,8 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
                   _BundleChip(label: 'Ministry (7-8)', onTap: () => _setGradeBundle([7,8])),
                   _BundleChip(label: 'Jr.High (7-10)', onTap: () => _setGradeBundle([7,8,9,10])),
                   _BundleChip(label: 'High (9-12)',    onTap: () => _setGradeBundle([9,10,11,12])),
-                  _BundleChip(label: 'All Grades',     onTap: () => _setGradeBundle(List.generate(12, (i) => i+1))),
+                  _BundleChip(label: 'College (L1-L4)', onTap: () => _setGradeBundle([13,14,15,16])),
+                  _BundleChip(label: 'All Grades',     onTap: () => _setGradeBundle(List.generate(16, (i) => i+1))),
                 ]),
               ),
             ),
@@ -398,8 +402,9 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Wrap(
                 spacing: 6, runSpacing: 6,
-                children: List.generate(12, (i) {
+                children: List.generate(16, (i) {
                   final grade = i + 1;
+                  final label = grade <= 12 ? 'G$grade' : 'L${grade - 12}';
                   final selected = _selectedGrades.contains(grade);
                   return GestureDetector(
                     onTap: () => setState(() {
@@ -420,7 +425,7 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
                         boxShadow: selected ? [BoxShadow(
                           color: _purple.withValues(alpha: 0.4), blurRadius: 8)] : null,
                       ),
-                      child: Center(child: Text('G$grade',
+                      child: Center(child: Text(label,
                         style: TextStyle(
                           fontSize: 11, fontWeight: FontWeight.w700,
                           color: selected ? Colors.white : _text2))),
@@ -1074,10 +1079,12 @@ class _PageImageViewerState extends State<_PageImageViewer> {
     // Child point currently under the focal point stays under it.
     final childX = (focalPoint.dx - t.x) / oldScale;
     final childY = (focalPoint.dy - t.y) / oldScale;
-    _controller.value = Matrix4.identity()
-      ..translate(focalPoint.dx - childX * clamped,
-          focalPoint.dy - childY * clamped)
-      ..scale(clamped);
+    _controller.value = Matrix4.diagonal3Values(clamped, clamped, 1.0)
+      ..setTranslationRaw(
+        focalPoint.dx - childX * clamped,
+        focalPoint.dy - childY * clamped,
+        0.0,
+      );
   }
 
   void _handleDoubleTap() {

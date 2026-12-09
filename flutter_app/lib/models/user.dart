@@ -10,6 +10,9 @@ class AppUser {
   final String? coverPhoto;
   final String? bio;
   final String roleName;
+  final String? educationLevel; // primary | high_school | college
+  final String? grade;          // 1..12 or level1..level4
+  final String? department;     // ICT, Automotive_Technology, etc.
   final bool isActive;
 
   AppUser({
@@ -22,6 +25,9 @@ class AppUser {
     this.coverPhoto,
     this.bio,
     required this.roleName,
+    this.educationLevel,
+    this.grade,
+    this.department,
     required this.isActive,
   });
 
@@ -55,6 +61,9 @@ class AppUser {
       coverPhoto: json['cover_photo'],
       bio: json['bio'],
       roleName: roleStr,
+      educationLevel: json['education_level']?.toString(),
+      grade: json['grade']?.toString(),
+      department: json['department']?.toString(),
       isActive: json['is_active'] == true || json['is_active'] == 1 || json['is_active'] == '1',
     );
   }
@@ -69,6 +78,9 @@ class AppUser {
         'cover_photo': coverPhoto,
         'bio': bio,
         'role': {'name': roleName},
+        'education_level': educationLevel,
+        'grade': grade,
+        'department': department,
         'is_active': isActive,
       };
 

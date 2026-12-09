@@ -309,11 +309,25 @@ class AuthController extends Controller
     public function updateRole(Request $request)
     {
         $data = $request->validate([
-            'role' => ['required', 'in:student,teacher'],
+            'role'            => ['required', 'in:student,teacher'],
+            'education_level' => ['nullable', 'in:primary,high_school,college'],
+            'grade'           => ['nullable', 'string', 'max:30'],
+            'department'      => ['nullable', 'string', 'max:80'],
         ]);
 
         $roleId = $data['role'] === 'teacher' ? Role::TEACHER : Role::STUDENT;
-        $request->user()->update(['role_id' => $roleId]);
+        $updates = ['role_id' => $roleId];
+        if (array_key_exists('education_level', $data) && $data['education_level'] !== null) {
+            $updates['education_level'] = $data['education_level'];
+        }
+        if (array_key_exists('grade', $data) && $data['grade'] !== null) {
+            $updates['grade'] = $data['grade'];
+        }
+        if (array_key_exists('department', $data)) {
+            $updates['department'] = $data['department'];
+        }
+
+        $request->user()->update($updates);
 
         return response()->json([
             'success' => true,

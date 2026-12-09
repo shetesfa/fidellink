@@ -35,7 +35,7 @@ class RolePickerScreen extends StatelessWidget {
                     children: [
                       Text('🎓', style: TextStyle(fontSize: 18)),
                       SizedBox(width: 6),
-                      Text('EduLink', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                      Text('ፊደልሊንክ', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
                     ],
                   ),
                 ),
@@ -46,7 +46,7 @@ class RolePickerScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Choose your role to get started with EduLink.',
+                  'Choose your role to get started with ፊደልሊንክ.',
                   style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 15),
                 ),
                 const SizedBox(height: 48),
@@ -76,7 +76,25 @@ class RolePickerScreen extends StatelessWidget {
   }
 
   Future<void> _selectRole(BuildContext context, String role) async {
-    final result = await context.read<AuthProvider>().updateRole(role);
+    String? educationLevel;
+    String? grade;
+    String? department;
+
+    if (role == 'student') {
+      final choice = await _showStudentLevelDialog(context);
+      if (choice == null) return;
+      educationLevel = choice['education_level'];
+      grade = choice['grade'];
+      department = choice['department'];
+    }
+
+    if (!context.mounted) return;
+    final result = await context.read<AuthProvider>().updateRole(
+          role,
+          educationLevel: educationLevel,
+          grade: grade,
+          department: department,
+        );
     if (!context.mounted) return;
     if (!result.success) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result.message)));
@@ -85,6 +103,111 @@ class RolePickerScreen extends StatelessWidget {
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const HomeScreen()),
       (route) => false,
+    );
+  }
+
+  Future<Map<String, String?>?> _showStudentLevelDialog(BuildContext context) async {
+    String level = 'high_school';
+    String grade = '9';
+    String department = 'ICT';
+
+    const departments = [
+      'ICT',
+      'Automotive_Technology',
+      'Electrical',
+      'Manufacturing',
+      'Business',
+      'Hotel&turism',
+      'Textile&garment',
+    ];
+
+    return showDialog<Map<String, String?>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          final gradeOptions = level == 'primary'
+              ? List.generate(8, (i) => '${i + 1}')
+              : level == 'high_school'
+                  ? ['9', '10', '11', '12']
+                  : ['level1', 'level2', 'level3', 'level4'];
+
+          if (!gradeOptions.contains(grade)) {
+            grade = gradeOptions.first;
+          }
+
+          return AlertDialog(
+            title: const Text('Select Education Level / ደረጃ ይምረጡ'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'primary', label: Text('Primary')),
+                      ButtonSegment(value: 'high_school', label: Text('High School')),
+                      ButtonSegment(value: 'college', label: Text('College')),
+                    ],
+                    selected: {level},
+                    onSelectionChanged: (s) => setDlg(() => level = s.first),
+                  ),
+                  const SizedBox(height: 14),
+                  DropdownButtonFormField<String>(
+                    initialValue: grade,
+                    decoration: InputDecoration(
+                      labelText: level == 'college' ? 'College Level' : 'Grade / ክፍል',
+                      border: const OutlineInputBorder(),
+                    ),
+                    items: gradeOptions
+                        .map((g) => DropdownMenuItem(
+                              value: g,
+                              child: Text(level == 'college' ? g.toUpperCase() : 'Grade $g'),
+                            ))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDlg(() => grade = v);
+                    },
+                  ),
+                  if (level == 'college') ...[
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<String>(
+                      initialValue: department,
+                      decoration: const InputDecoration(
+                        labelText: 'Department / ዲፓርትመንት',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: departments
+                          .map((d) => DropdownMenuItem(
+                                value: d,
+                                child: Text(d.replaceAll('_', ' ').replaceAll('&', ' & ')),
+                              ))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setDlg(() => department = v);
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Back'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, {
+                  'education_level': level,
+                  'grade': grade,
+                  'department': level == 'college' ? department : null,
+                }),
+                child: const Text('Continue'),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

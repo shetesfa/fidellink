@@ -232,14 +232,24 @@ class AuthProvider extends ChangeNotifier {
     return result;
   }
 
-  Future<ApiResult<Map<String, dynamic>>> updateRole(String role) async {
+  Future<ApiResult<Map<String, dynamic>>> updateRole(
+    String role, {
+    String? educationLevel,
+    String? grade,
+    String? department,
+  }) async {
     if (currentUser == null) {
       return ApiResult(success: false, message: 'Your session has expired. Please sign in again.');
     }
     currentUser = currentUser!.copyWith(roleName: role);
     await LocalDatabase.putCache('current_user', jsonEncode(currentUser!.toJson()));
     notifyListeners();
-    final result = await _api.safeCall(() => _api.dio.post('/auth/update-role', data: {'role': role}));
+    final result = await _api.safeCall(() => _api.dio.post('/auth/update-role', data: {
+          'role': role,
+          if (educationLevel != null) 'education_level': educationLevel,
+          if (grade != null) 'grade': grade,
+          if (department != null) 'department': department,
+        }));
     if (result.success && result.data?['data']?['user'] is Map<String, dynamic>) {
       currentUser = AppUser.fromJson(result.data!['data']['user'] as Map<String, dynamic>);
       await LocalDatabase.putCache('current_user', jsonEncode(currentUser!.toJson()));

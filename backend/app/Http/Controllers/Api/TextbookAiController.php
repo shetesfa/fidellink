@@ -51,7 +51,7 @@ class TextbookAiController extends Controller
         $request->validate([
             'question'   => 'required|string|max:1000',
             'grades'     => 'required|array|min:1',
-            'grades.*'   => 'integer|between:1,12',
+            'grades.*'   => 'integer|between:1,16',
             'subjects'   => 'nullable|array',
             'subjects.*' => 'nullable|string|max:100',
             'language'   => 'nullable|string|in:en,am,om,ti',
@@ -1458,20 +1458,22 @@ PROMPT;
 
     private function formatPageRefs(array $pages): array
     {
-        return array_map(fn($p) => [
-            'grade'               => $p['grade'],
-            'subject'             => $p['subject'],
-            'page_number'         => $p['page_number'],
-            'printed_page_number' => ($p['page_number'] >= 12) ? ($p['page_number'] - 11) : $p['page_number'],
-            'chapter'             => $p['chapter'],
-            'preview'             => $p['content_preview'],
-            // Grade 11/12 page images not uploaded yet (expected Dec 9):
-            // never promise an image that would 404.
-            'has_image'           => !empty($p['image_path']) && (int) $p['grade'] <= 10,
-            'image_url'           => (!empty($p['image_path']) && (int) $p['grade'] <= 10)
-                ? url("/api/ai/textbook/page-image/{$p['grade']}/{$p['subject']}/{$p['page_number']}")
-                : null,
-        ], $pages);
+        return array_map(function ($p) {
+            $rel = ltrim(str_replace('\\', '/', (string) ($p['image_path'] ?? '')), '/');
+            $hasImg = $rel !== '' && file_exists($this->imagesBasePath . '/' . $rel);
+            return [
+                'grade'               => $p['grade'],
+                'subject'             => $p['subject'],
+                'page_number'         => $p['page_number'],
+                'printed_page_number' => ($p['page_number'] >= 12) ? ($p['page_number'] - 11) : $p['page_number'],
+                'chapter'             => $p['chapter'],
+                'preview'             => $p['content_preview'],
+                'has_image'           => $hasImg,
+                'image_url'           => $hasImg
+                    ? url('/api/ai/textbook/page-image/' . $p['grade'] . '/' . rawurlencode((string) $p['subject']) . '/' . $p['page_number'])
+                    : null,
+            ];
+        }, $pages);
     }
 
     private function fallbackResponse(string $question, array $grades, string $language): JsonResponse
