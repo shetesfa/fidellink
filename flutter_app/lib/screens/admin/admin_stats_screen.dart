@@ -22,6 +22,7 @@ class _AdminStatsScreenState extends State<AdminStatsScreen> {
   Future<void> _load() async {
     setState(() => _isLoading = true);
     final result = await _api.safeCall(() => _api.dio.get('/admin/stats'));
+    if (!mounted) return;
     if (result.success && result.data != null) {
       setState(() => _stats = result.data!['data']);
     }
@@ -44,10 +45,11 @@ class _AdminStatsScreenState extends State<AdminStatsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _buildStatCard('Total Users', _stats!['total_users']?.toString() ?? '0', Icons.people, Colors.blue),
-                          _buildStatCard('Active Classes', _stats!['active_classes']?.toString() ?? '0', Icons.class_, Colors.purple),
+                          _buildStatCard('Active Users', _stats!['active_users']?.toString() ?? '0', Icons.verified_user, Colors.teal),
+                          _buildStatCard('Total Classes', (_stats!['total_classes'] ?? _stats!['active_classes'])?.toString() ?? '0', Icons.class_, Colors.purple),
+                          _buildStatCard('Total Lessons', _stats!['total_lessons']?.toString() ?? '0', Icons.menu_book, Colors.indigo),
                           _buildStatCard('Total Assignments', _stats!['total_assignments']?.toString() ?? '0', Icons.assignment, Colors.orange),
                           _buildStatCard('Total Quizzes', _stats!['total_quizzes']?.toString() ?? '0', Icons.quiz, Colors.green),
-                          _buildStatCard('AI Requests Today', _stats!['ai_requests_today']?.toString() ?? '0', Icons.psychology, Colors.pink),
                           const SizedBox(height: 24),
                           Card(
                             child: Padding(

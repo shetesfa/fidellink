@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../l10n/app_localizations.dart';
 
 class AdminAuditLogScreen extends StatefulWidget {
   const AdminAuditLogScreen({super.key});
@@ -22,6 +23,7 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
   Future<void> _load() async {
     setState(() => _isLoading = true);
     final result = await _api.safeCall(() => _api.dio.get('/admin/audit-logs'));
+    if (!mounted) return;
     if (result.success && result.data != null) {
       setState(() => _logs = result.data!['data']['logs']['data']);
     }
@@ -31,7 +33,7 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Audit Log')),
+      appBar: AppBar(title: Text(AppLocalizations.of(context)!.auditLog)),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(

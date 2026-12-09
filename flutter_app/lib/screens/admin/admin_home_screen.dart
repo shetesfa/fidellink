@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../l10n/app_localizations.dart';
 import 'admin_users_screen.dart';
 import 'admin_classes_screen.dart';
 import 'admin_audit_log_screen.dart';
@@ -9,8 +10,9 @@ class AdminHomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(title: const Text('Admin Tools')),
+      appBar: AppBar(title: Text(l10n.admin)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -26,7 +28,7 @@ class AdminHomeScreen extends StatelessWidget {
           Card(
             child: ListTile(
               leading: const Icon(Icons.people),
-              title: const Text('User Management'),
+              title: Text(l10n.userManagement),
               subtitle: const Text('Search, activate/deactivate, change roles'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminUsersScreen())),
@@ -35,7 +37,7 @@ class AdminHomeScreen extends StatelessWidget {
           Card(
             child: ListTile(
               leading: const Icon(Icons.class_),
-              title: const Text('Class Moderation'),
+              title: Text(l10n.classModeration),
               subtitle: const Text('View and deactivate classes'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminClassesScreen())),
@@ -44,7 +46,7 @@ class AdminHomeScreen extends StatelessWidget {
           Card(
             child: ListTile(
               leading: const Icon(Icons.receipt_long),
-              title: const Text('Audit Log'),
+              title: Text(l10n.auditLog),
               subtitle: const Text('Every sensitive admin action, recorded'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminAuditLogScreen())),

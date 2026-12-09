@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
+import '../../l10n/app_localizations.dart';
 
 class AdminClassesScreen extends StatefulWidget {
   const AdminClassesScreen({super.key});
@@ -22,6 +23,7 @@ class _AdminClassesScreenState extends State<AdminClassesScreen> {
   Future<void> _load() async {
     setState(() => _isLoading = true);
     final result = await _api.safeCall(() => _api.dio.get('/admin/classes'));
+    if (!mounted) return;
     if (result.success && result.data != null) {
       setState(() => _classes = result.data!['data']['classes']['data']);
     }
@@ -38,7 +40,7 @@ class _AdminClassesScreenState extends State<AdminClassesScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Class Moderation')),
+      appBar: AppBar(title: Text(AppLocalizations.of(context)!.classModeration)),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(

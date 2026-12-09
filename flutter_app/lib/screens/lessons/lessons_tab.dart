@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/api_client.dart';
 import '../../core/api_config.dart';
+import '../../l10n/app_localizations.dart';
 import '../../providers/auth_provider.dart';
 import 'create_lesson_screen.dart';
 
@@ -29,6 +30,7 @@ class _LessonsTabState extends State<LessonsTab> {
   Future<void> _load() async {
     setState(() => _isLoading = true);
     final result = await _api.safeCall(() => _api.dio.get('/classes/${widget.classId}/lessons'));
+    if (!mounted) return;
     if (result.success && result.data != null) {
       final list = result.data!['data']['lessons'] as List? ?? [];
       setState(() => _rawLessons = list);
@@ -64,6 +66,7 @@ class _LessonsTabState extends State<LessonsTab> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final user = context.watch<AuthProvider>().currentUser;
     final isTeacher = user?.roleName == 'teacher' || user?.roleName == 'admin' ||
         user?.roleName == 'school_admin' || user?.roleName == 'super_admin';
@@ -99,7 +102,7 @@ class _LessonsTabState extends State<LessonsTab> {
                       child: Column(children: [
                         Icon(Icons.menu_book_outlined, size: 52, color: Colors.grey.shade400),
                         const SizedBox(height: 12),
-                        Text('No lessons yet.', style: TextStyle(color: Colors.grey.shade500, fontSize: 15)),
+                        Text(l10n.noLessonsYet, style: TextStyle(color: Colors.grey.shade500, fontSize: 15)),
                       ]),
                     )
                   ])

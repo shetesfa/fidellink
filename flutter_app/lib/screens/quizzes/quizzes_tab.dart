@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
+import '../../l10n/app_localizations.dart';
 import '../../models/quiz.dart';
 import '../../providers/auth_provider.dart';
 import 'create_quiz_screen.dart';
@@ -29,6 +30,7 @@ class _QuizzesTabState extends State<QuizzesTab> {
   Future<void> _load() async {
     setState(() => _isLoading = true);
     final result = await _api.safeCall(() => _api.dio.get('/classes/${widget.classId}/quizzes'));
+    if (!mounted) return;
     if (result.success && result.data != null) {
       final quizList = result.data!['quizzes'] ?? result.data!['data']?['quizzes'];
       if (quizList is List) {
@@ -42,6 +44,7 @@ class _QuizzesTabState extends State<QuizzesTab> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final user = context.watch<AuthProvider>().currentUser;
     final isTeacher = ['teacher', 'school_admin', 'super_admin'].contains(user?.roleName);
 
@@ -64,7 +67,7 @@ class _QuizzesTabState extends State<QuizzesTab> {
             ),
           Expanded(
             child: _quizzes.isEmpty
-                ? ListView(children: const [Padding(padding: EdgeInsets.all(32), child: Center(child: Text('No quizzes yet.')))])
+                ? ListView(children: [Padding(padding: const EdgeInsets.all(32), child: Center(child: Text(l10n.noQuizzesYet)))])
                 : ListView.builder(
                     padding: const EdgeInsets.all(12),
                     itemCount: _quizzes.length,
@@ -74,11 +77,11 @@ class _QuizzesTabState extends State<QuizzesTab> {
                         child: ListTile(
                           leading: const Icon(Icons.quiz, color: Color(0xFF7C3AED)),
                           title: Text(q.title),
-                          subtitle: Text('${q.questionsCount} questions${q.timeLimitMinutes != null ? ' • ${q.timeLimitMinutes} min' : ''}'),
+                          subtitle: Text('${q.questionsCount} ${l10n.questions}${q.timeLimitMinutes != null ? ' • ${q.timeLimitMinutes} min' : ''}'),
                           trailing: isTeacher
-                              ? const Chip(
-                                  avatar: Icon(Icons.bar_chart, size: 14),
-                                  label: Text('Results', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              ? Chip(
+                                  avatar: const Icon(Icons.bar_chart, size: 14),
+                                  label: Text(l10n.result, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                                 )
                               : const Icon(Icons.play_arrow, color: Colors.green),
                           onTap: () {
