@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import '../../core/api_client.dart';
 import '../../core/local_database.dart';
 
@@ -413,6 +414,22 @@ class _TakePastExamScreenState extends State<_TakePastExamScreen> {
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
+  void _showExplainPopup(Map<String, dynamic> q) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _QuestionAiExplainSheet(
+        exam: widget.exam,
+        question: q,
+        showCorrectAnswer: _submitted,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pct = _gradable > 0 ? ((_score / _gradable) * 100).round() : 0;
@@ -474,42 +491,62 @@ class _TakePastExamScreenState extends State<_TakePastExamScreen> {
                 final correct = q['correct_answer']?.toString().trim().toUpperCase();
                 final explanation = q['explanation']?.toString().trim();
 
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '$qNum. ${q['question_text']}',
-                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-                        ),
-                        const SizedBox(height: 10),
-                        for (final entry in [
-                          ('A', q['option_a']),
-                          ('B', q['option_b']),
-                          ('C', q['option_c']),
-                          ('D', q['option_d']),
-                        ])
-                          if (entry.$2 != null && entry.$2.toString().trim().isNotEmpty)
-                            _buildOptionTile(qNum, entry.$1, entry.$2.toString(), selected, correct),
-                        if (_submitted && explanation != null && explanation.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEDE9FE),
-                              borderRadius: BorderRadius.circular(8),
+                return GestureDetector(
+                  onLongPress: () => _showExplainPopup(q),
+                  child: Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '$qNum. ${q['question_text']}',
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.auto_awesome, size: 20, color: Color(0xFF7C3AED)),
+                                tooltip: 'Hold question or tap for AI explanation',
+                                onPressed: () => _showExplainPopup(q),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          for (final entry in [
+                            ('A', q['option_a']),
+                            ('B', q['option_b']),
+                            ('C', q['option_c']),
+                            ('D', q['option_d']),
+                          ])
+                            if (entry.$2 != null && entry.$2.toString().trim().isNotEmpty)
+                              _buildOptionTile(qNum, entry.$1, entry.$2.toString(), selected, correct),
+                          if (_submitted && explanation != null && explanation.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEDE9FE),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                'Explanation: $explanation',
+                                style: const TextStyle(fontSize: 13, color: Color(0xFF4C1D95)),
+                              ),
                             ),
-                            child: Text(
-                              'Explanation: $explanation',
-                              style: const TextStyle(fontSize: 13, color: Color(0xFF4C1D95)),
-                            ),
+                          ],
+                          const SizedBox(height: 4),
+                          Text(
+                            'Tip: Long-press this question anytime for live AI explanation',
+                            style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
                           ),
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 );
@@ -588,6 +625,254 @@ class _TakePastExamScreenState extends State<_TakePastExamScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _QuestionAiExplainSheet extends StatefulWidget {
+  final Map<String, dynamic> exam;
+  final Map<String, dynamic> question;
+  final bool showCorrectAnswer;
+
+  const _QuestionAiExplainSheet({
+    required this.exam,
+    required this.question,
+    required this.showCorrectAnswer,
+  });
+
+  @override
+  State<_QuestionAiExplainSheet> createState() => _QuestionAiExplainSheetState();
+}
+
+class _QuestionAiExplainSheetState extends State<_QuestionAiExplainSheet> {
+  final _api = ApiClient();
+  final _followUpCtrl = TextEditingController();
+  bool _loading = true;
+  String? _aiExplanation;
+  String? _provider;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchExplanation();
+  }
+
+  @override
+  void dispose() {
+    _followUpCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fetchExplanation([String? followUp]) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    final grade = (widget.exam['grade'] as num?)?.toInt() ?? 12;
+    final subject = (widget.exam['subject'] ?? '').toString();
+    final qText = (widget.question['question_text'] ?? '').toString();
+    final optA = (widget.question['option_a'] ?? '').toString();
+    final optB = (widget.question['option_b'] ?? '').toString();
+    final optC = (widget.question['option_c'] ?? '').toString();
+    final optD = (widget.question['option_d'] ?? '').toString();
+    final correct = widget.question['correct_answer']?.toString();
+
+    final basePrompt = StringBuffer()
+      ..writeln('You are an Ethiopian Grade $grade $subject tutor.')
+      ..writeln('Explain this exam question clearly step-by-step:')
+      ..writeln('Question: $qText')
+      ..writeln('A. $optA')
+      ..writeln('B. $optB');
+    if (optC.isNotEmpty) basePrompt.writeln('C. $optC');
+    if (optD.isNotEmpty) basePrompt.writeln('D. $optD');
+    if (widget.showCorrectAnswer && correct != null && correct.isNotEmpty) {
+      basePrompt.writeln('Official Answer Key: $correct');
+    }
+    if (followUp != null && followUp.trim().isNotEmpty) {
+      basePrompt.writeln('\nStudent follow-up question: $followUp');
+    } else {
+      basePrompt.writeln('\nGive a clear step-by-step explanation, state the correct option, and briefly explain why the other options are incorrect.');
+    }
+
+    var res = await _api.safeCall(() => _api.dio.post('/ai/textbook/query', data: {
+          'question': basePrompt.toString(),
+          'grades': [grade],
+          if (subject.isNotEmpty) 'subjects': [subject],
+          'language': 'en',
+        }));
+
+    if (!res.success || res.data == null) {
+      res = await _api.safeCall(() => _api.dio.post('/ai/ask', data: {
+            'question': basePrompt.toString(),
+          }));
+    }
+
+    if (!mounted) return;
+    if (res.success && res.data != null) {
+      final text = res.data!['response']?.toString() ??
+          res.data!['data']?['response']?.toString() ??
+          '';
+      setState(() {
+        _loading = false;
+        _aiExplanation = text.isNotEmpty ? text : 'No explanation returned.';
+        _provider = res.data!['provider']?.toString() ?? 'FidelLink AI';
+      });
+    } else {
+      setState(() {
+        _loading = false;
+        _error = res.message.isNotEmpty ? res.message : 'Could not fetch AI explanation.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qNum = widget.question['question_number'];
+    final keyExp = widget.question['explanation']?.toString().trim();
+    final correct = widget.question['correct_answer']?.toString().trim();
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.72,
+      minChildSize: 0.45,
+      maxChildSize: 0.94,
+      builder: (_, scrollCtrl) => Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+            child: Row(
+              children: [
+                const Icon(Icons.auto_awesome, color: Color(0xFF7C3AED)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Question $qNum — Detailed Explanation',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.all(16),
+              children: [
+                Text(
+                  '$qNum. ${widget.question['question_text']}',
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                ),
+                if (widget.showCorrectAnswer && correct != null && correct.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Chip(
+                    avatar: const Icon(Icons.check_circle, color: Color(0xFF059669), size: 18),
+                    label: Text('Answer Key: $correct', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    backgroundColor: const Color(0xFFD1FAE5),
+                  ),
+                ],
+                if (widget.showCorrectAnswer && keyExp != null && keyExp.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEDE9FE),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      'Marking Key Note:\n$keyExp',
+                      style: const TextStyle(fontSize: 13, color: Color(0xFF4C1D95)),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    const Text('FidelLink AI Explanation', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    const Spacer(),
+                    if (_provider != null)
+                      Text(_provider!, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_loading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 28),
+                    child: Center(
+                      child: Column(
+                        children: [
+                          CircularProgressIndicator(),
+                          SizedBox(height: 10),
+                          Text('Generating step-by-step explanation...'),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (_error != null)
+                  Column(
+                    children: [
+                      Text(_error!, style: TextStyle(color: Colors.red.shade700)),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => _fetchExplanation(),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Retry'),
+                      ),
+                    ],
+                  )
+                else if (_aiExplanation != null)
+                  MarkdownBody(data: _aiExplanation!, selectable: true),
+              ],
+            ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(12, 8, 12, 8 + MediaQuery.of(context).viewInsets.bottom),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _followUpCtrl,
+                      decoration: const InputDecoration(
+                        hintText: 'Ask a follow-up question...',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                      onSubmitted: (v) {
+                        final q = v.trim();
+                        if (q.isNotEmpty) {
+                          _followUpCtrl.clear();
+                          _fetchExplanation(q);
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.filled(
+                    style: IconButton.styleFrom(backgroundColor: const Color(0xFF7C3AED)),
+                    icon: const Icon(Icons.send),
+                    onPressed: _loading
+                        ? null
+                        : () {
+                            final q = _followUpCtrl.text.trim();
+                            if (q.isNotEmpty) {
+                              _followUpCtrl.clear();
+                              _fetchExplanation(q);
+                            }
+                          },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
