@@ -1,1 +1,2 @@
 textbook_ai/data/textbooks.db filter=lfs diff=lfs merge=lfs -text
+text[[:space:]]books/grade[[:space:]]12/*.pdf filter=lfs diff=lfs merge=lfs -text

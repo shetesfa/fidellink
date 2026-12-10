@@ -29,7 +29,8 @@ EduLink-App.apk
 *.log
 
 # textbook_ai/data/page_images/
-text books/
+text books/*
+!text books/grade 12/
 
 *.gguf
 
