@@ -339,21 +339,192 @@ class TextbookAiController extends Controller
     // ─────────────────────────────────────────────────────────────────────────
     //  GET /api/ai/textbook/chapters/{grade}/{subject}
     // ─────────────────────────────────────────────────────────────────────────
-    public function chapters(int $grade, string $subject): JsonResponse
+    public function chapters(Request $request, int $grade, string $subject): JsonResponse
+    {
+        $db = $this->openDb();
+        if (!$db) return response()->json(['error' => 'Database not ready'], 503);
+
+        $subjectFilter = trim((string) $request->query('subject', $subject));
+        $stmt = $db->prepare(
+            "SELECT DISTINCT chapter, subject, MIN(page_number) as first_page, MAX(page_number) as last_page, COUNT(*) as page_count
+             FROM textbook_pages
+             WHERE grade = ? AND subject LIKE ?
+               AND (chapter IS NOT NULL OR grade >= 13)
+             GROUP BY COALESCE(chapter, subject), subject
+             ORDER BY first_page"
+        );
+        $stmt->execute([$grade, "%{$subjectFilter}%"]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+        return response()->json(['success' => true, 'chapters' => $rows]);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  GET /api/ai/textbook/departments
+    // ─────────────────────────────────────────────────────────────────────────
+    public function departments(): JsonResponse
     {
         $db = $this->openDb();
         if (!$db) return response()->json(['error' => 'Database not ready'], 503);
 
         $rows = $db->query(
-            "SELECT DISTINCT chapter, MIN(page_number) as first_page
+            "SELECT DISTINCT grade, subject, COUNT(*) as page_count
              FROM textbook_pages
-             WHERE grade = {$grade} AND subject LIKE '%{$subject}%'
-               AND chapter IS NOT NULL
-             GROUP BY chapter
-             ORDER BY first_page"
+             WHERE grade >= 13
+             GROUP BY grade, subject
+             ORDER BY subject ASC, grade ASC"
         )->fetchAll(\PDO::FETCH_ASSOC);
 
-        return response()->json(['success' => true, 'chapters' => $rows]);
+        $departments = [];
+        foreach ($rows as $row) {
+            $rawSubject = (string) $row['subject'];
+            $parts = explode(' - ', $rawSubject, 2);
+            $deptKey = trim($parts[0]);
+            $moduleTitle = isset($parts[1]) ? trim($parts[1]) : $deptKey;
+            $level = ((int) $row['grade']) - 12;
+
+            if (!isset($departments[$deptKey])) {
+                $departments[$deptKey] = [
+                    'key' => $deptKey,
+                    'name' => str_replace(['_', '&'], [' ', ' & '], $deptKey),
+                    'levels' => [],
+                    'modules' => [],
+                ];
+            }
+            if (!in_array((int) $row['grade'], $departments[$deptKey]['levels'], true)) {
+                $departments[$deptKey]['levels'][] = (int) $row['grade'];
+            }
+            $departments[$deptKey]['modules'][] = [
+                'grade' => (int) $row['grade'],
+                'level' => $level,
+                'subject' => $rawSubject,
+                'title' => $moduleTitle,
+                'page_count' => (int) $row['page_count'],
+            ];
+        }
+
+        return response()->json([
+            'success' => true,
+            'departments' => array_values($departments),
+        ]);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  GET /api/ai/textbook/books?grade=9&department=
+    // ─────────────────────────────────────────────────────────────────────────
+    public function books(Request $request): JsonResponse
+    {
+        $db = $this->openDb();
+        if (!$db) return response()->json(['error' => 'Database not ready'], 503);
+
+        $grade = $request->query('grade');
+        $department = trim((string) $request->query('department', ''));
+
+        $sql = "SELECT grade, subject, COUNT(*) as total_pages, MIN(page_number) as first_page, MAX(page_number) as last_page
+                FROM textbook_pages WHERE 1=1";
+        $params = [];
+
+        if ($grade !== null && $grade !== '') {
+            $sql .= " AND grade = ?";
+            $params[] = (int) $grade;
+        }
+        if ($department !== '' && strtolower($department) !== 'all') {
+            $sql .= " AND subject LIKE ?";
+            $params[] = "%{$department}%";
+        }
+
+        $sql .= " GROUP BY grade, subject ORDER BY grade ASC, subject ASC";
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+        $books = array_map(function ($r) {
+            $sub = (string) $r['subject'];
+            $parts = explode(' - ', $sub, 2);
+            $g = (int) $r['grade'];
+            return [
+                'grade' => $g,
+                'level_label' => $g >= 13 ? 'Level ' . ($g - 12) : 'Grade ' . $g,
+                'subject' => $sub,
+                'department' => $g >= 13 ? trim($parts[0]) : null,
+                'title' => ($g >= 13 && isset($parts[1])) ? trim($parts[1]) : $sub,
+                'total_pages' => (int) $r['total_pages'],
+                'first_page' => (int) $r['first_page'],
+                'last_page' => (int) $r['last_page'],
+            ];
+        }, $rows);
+
+        return response()->json(['success' => true, 'books' => $books]);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  GET /api/ai/textbook/page?grade=9&subject=Biology&page=1
+    // ─────────────────────────────────────────────────────────────────────────
+    public function page(Request $request): JsonResponse
+    {
+        $db = $this->openDb();
+        if (!$db) return response()->json(['error' => 'Database not ready'], 503);
+
+        $grade = (int) $request->query('grade', 9);
+        $subject = trim((string) $request->query('subject', ''));
+        $pageNum = (int) $request->query('page', 1);
+
+        if ($subject === '') {
+            return response()->json(['success' => false, 'message' => 'subject is required'], 422);
+        }
+
+        $stmt = $db->prepare(
+            "SELECT grade, subject, page_number, printed_page_number, chapter, content, image_path
+             FROM textbook_pages
+             WHERE grade = ? AND subject = ? AND page_number = ?
+             LIMIT 1"
+        );
+        $stmt->execute([$grade, $subject, $pageNum]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        if (!$row) {
+            // Fallback to LIKE match if exact subject didn't match
+            $stmt = $db->prepare(
+                "SELECT grade, subject, page_number, printed_page_number, chapter, content, image_path
+                 FROM textbook_pages
+                 WHERE grade = ? AND subject LIKE ? AND page_number = ?
+                 LIMIT 1"
+            );
+            $stmt->execute([$grade, "%{$subject}%", $pageNum]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        }
+
+        if (!$row) {
+            return response()->json(['success' => false, 'message' => 'Page not found'], 404);
+        }
+
+        $boundsStmt = $db->prepare(
+            "SELECT MIN(page_number) as min_p, MAX(page_number) as max_p, COUNT(*) as total_p
+             FROM textbook_pages WHERE grade = ? AND subject = ?"
+        );
+        $boundsStmt->execute([(int) $row['grade'], $row['subject']]);
+        $bounds = $boundsStmt->fetch(\PDO::FETCH_ASSOC);
+
+        $minP = (int) ($bounds['min_p'] ?? 1);
+        $maxP = (int) ($bounds['max_p'] ?? $pageNum);
+
+        return response()->json([
+            'success' => true,
+            'page' => [
+                'grade' => (int) $row['grade'],
+                'subject' => $row['subject'],
+                'page_number' => (int) $row['page_number'],
+                'printed_page_number' => $row['printed_page_number'] ?? $row['page_number'],
+                'chapter' => $row['chapter'],
+                'content' => $row['content'] ?? '',
+                'image_url' => '/api/ai/textbook/page-image/' . $row['grade'] . '/' . rawurlencode($row['subject']) . '/' . $row['page_number'],
+                'total_pages' => (int) ($bounds['total_p'] ?? 0),
+                'min_page' => $minP,
+                'max_page' => $maxP,
+                'prev_page' => $pageNum > $minP ? $pageNum - 1 : null,
+                'next_page' => $pageNum < $maxP ? $pageNum + 1 : null,
+            ],
+        ]);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

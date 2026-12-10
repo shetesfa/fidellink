@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import '../../core/api_client.dart';
+import '../books/book_reader_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  EduLink AI Screen — Textbook-aware + General AI
@@ -40,20 +41,35 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
   // Selected grades (multi-select)
   final Set<int> _selectedGrades = {9};
 
-  // Selected subjects filter
+  // Selected subjects / college department filter
   String _selectedSubject = 'All';
+  String? _selectedModuleOrChapter;
+  List<Map<String, dynamic>> _availableModulesOrChapters = [];
+  bool _loadingModulesOrChapters = false;
 
   late AnimationController _gradeAnimCtrl;
   bool _gradeExpanded = true;
 
-  static const _allSubjects = [
+  static const _schoolSubjects = [
     'All', 'Mathematics', 'Biology', 'Chemistry', 'Physics',
     'English', 'History', 'Geography', 'Economics',
     'Citizenship', 'Social Studies', 'Information Technology',
     'General Science',
-    'ICT', 'Automotive_Technology', 'Electrical', 'Manufacturing',
-    'Business', 'Hotel&turism', 'Textile&garment',
   ];
+
+  static const _collegeDepartments = <Map<String, String>>[
+    {'key': 'All', 'label': 'All Depts'},
+    {'key': 'Automotive_Technology', 'label': 'Automotive Tech'},
+    {'key': 'Business', 'label': 'Business'},
+    {'key': 'Electrical', 'label': 'Electrical'},
+    {'key': 'Hotel&turism', 'label': 'Hotel & Tourism'},
+    {'key': 'ICT', 'label': 'ICT'},
+    {'key': 'Manufacturing', 'label': 'Manufacturing'},
+    {'key': 'Textile&garment', 'label': 'Textile & Garment'},
+  ];
+
+  bool get _isCollegeSelected =>
+      _selectedGrades.isNotEmpty && _selectedGrades.every((g) => g >= 13);
 
   static const _quickActions = [
     _QA(emoji: '📖', label: 'Explain Page', prompt: 'Please explain page '),
@@ -100,7 +116,72 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
     setState(() {
       _selectedGrades.clear();
       _selectedGrades.addAll(grades);
+      _resetSubjectIfInvalid();
     });
+    _loadModulesOrChapters();
+  }
+
+  void _resetSubjectIfInvalid() {
+    final validKeys = _isCollegeSelected
+        ? _collegeDepartments.map((d) => d['key']!).toSet()
+        : _schoolSubjects.toSet();
+    if (!validKeys.contains(_selectedSubject)) {
+      _selectedSubject = 'All';
+    }
+    _selectedModuleOrChapter = null;
+    _availableModulesOrChapters = [];
+  }
+
+  Future<void> _loadModulesOrChapters() async {
+    if (_selectedSubject == 'All' || _selectedGrades.isEmpty) {
+      setState(() {
+        _availableModulesOrChapters = [];
+        _selectedModuleOrChapter = null;
+      });
+      return;
+    }
+
+    setState(() => _loadingModulesOrChapters = true);
+
+    if (_isCollegeSelected) {
+      final allBooks = <Map<String, dynamic>>[];
+      for (final g in _selectedGrades) {
+        final res = await _api.safeCall(() => _api.dio.get(
+              '/ai/textbook/books',
+              queryParameters: {'grade': g, 'department': _selectedSubject},
+            ));
+        if (res.success && res.data?['books'] is List) {
+          for (final b in (res.data!['books'] as List)) {
+            if (b is Map) {
+              allBooks.add(Map<String, dynamic>.from(b));
+            }
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _availableModulesOrChapters = allBooks;
+        _selectedModuleOrChapter = null;
+        _loadingModulesOrChapters = false;
+      });
+    } else {
+      final firstGrade = _selectedGrades.first;
+      final res = await _api.safeCall(() => _api.dio.get(
+            '/ai/textbook/chapters/$firstGrade/${Uri.encodeComponent(_selectedSubject)}',
+            queryParameters: {'subject': _selectedSubject},
+          ));
+      if (!mounted) return;
+      final chapters = (res.success && res.data?['chapters'] is List)
+          ? (res.data!['chapters'] as List)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList()
+          : <Map<String, dynamic>>[];
+      setState(() {
+        _availableModulesOrChapters = chapters;
+        _selectedModuleOrChapter = null;
+        _loadingModulesOrChapters = false;
+      });
+    }
   }
 
   // ── Send message ────────────────────────────────────────────────────────
@@ -129,7 +210,7 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
         final res = await _api.safeCall(() => _api.dio.post('/ai/textbook/query', data: {
           'question': text,
           'grades':   _selectedGrades.toList(),
-          'subjects': _selectedSubject == 'All' ? [] : [_selectedSubject],
+          'subjects': _selectedSubject == 'All' ? [] : [(_isCollegeSelected && _selectedModuleOrChapter != null) ? _selectedModuleOrChapter! : _selectedSubject],
           'language': _language,
           'history':  history,
         }));
@@ -315,6 +396,17 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
       ]),
     ]),
     actions: [
+      IconButton(
+        icon: const Icon(Icons.menu_book_rounded, color: _purpleL),
+        tooltip: 'Read Textbooks',
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => BookReaderScreen(
+              initialGrade: _selectedGrades.isNotEmpty ? _selectedGrades.first : 9,
+            ),
+          ),
+        ),
+      ),
       // Language selector
       PopupMenuButton<String>(
         onSelected: (v) => setState(() => _language = v),
@@ -407,13 +499,17 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
                   final label = grade <= 12 ? 'G$grade' : 'L${grade - 12}';
                   final selected = _selectedGrades.contains(grade);
                   return GestureDetector(
-                    onTap: () => setState(() {
-                      if (selected) {
-                        _selectedGrades.remove(grade);
-                      } else {
-                        _selectedGrades.add(grade);
-                      }
-                    }),
+                    onTap: () {
+                      setState(() {
+                        if (selected) {
+                          _selectedGrades.remove(grade);
+                        } else {
+                          _selectedGrades.add(grade);
+                        }
+                        _resetSubjectIfInvalid();
+                      });
+                      _loadModulesOrChapters();
+                    },
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
                       width: 44, height: 36,
@@ -443,60 +539,144 @@ class _AiScreenState extends State<AiScreen> with TickerProviderStateMixin {
 
   // ── Mode + Subject Bar ──────────────────────────────────────────────────
   Widget _buildModeAndSubjectBar() {
+    final subjectItems = _isCollegeSelected
+        ? _collegeDepartments
+        : _schoolSubjects.map((s) => {'key': s, 'label': s}).toList();
+
     return Container(
       color: _card,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      child: Row(children: [
-        // Textbook / General toggle
-        GestureDetector(
-          onTap: () => setState(() => _textbookMode = !_textbookMode),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: _textbookMode ? _purple.withValues(alpha: 0.2) : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: _textbookMode ? _purple : _border, width: 1.5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(children: [
+            // Textbook / General toggle
+            GestureDetector(
+              onTap: () => setState(() => _textbookMode = !_textbookMode),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: _textbookMode ? _purple.withValues(alpha: 0.2) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: _textbookMode ? _purple : _border, width: 1.5),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(_textbookMode ? '📚' : '🤖', style: const TextStyle(fontSize: 14)),
+                  const SizedBox(width: 6),
+                  Text(_textbookMode ? 'Textbook' : 'General',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
+                      color: _textbookMode ? _purpleL : _text2)),
+                ]),
+              ),
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(_textbookMode ? '📚' : '🤖', style: const TextStyle(fontSize: 14)),
-              const SizedBox(width: 6),
-              Text(_textbookMode ? 'Textbook' : 'General',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
-                  color: _textbookMode ? _purpleL : _text2)),
-            ]),
-          ),
-        ),
-        const SizedBox(width: 8),
-        // Subject filter
-        Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: _allSubjects.map((s) {
-                final active = _selectedSubject == s;
-                return GestureDetector(
-                  onTap: () => setState(() => _selectedSubject = s),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    margin: const EdgeInsets.only(right: 6),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: active ? _purple : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: active ? _purple : _border),
+            const SizedBox(width: 8),
+            // Subject / Department filter
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: subjectItems.map((item) {
+                    final key = item['key']!;
+                    final label = item['label']!;
+                    final active = _selectedSubject == key;
+                    return GestureDetector(
+                      onTap: () {
+                        setState(() => _selectedSubject = key);
+                        _loadModulesOrChapters();
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 150),
+                        margin: const EdgeInsets.only(right: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: active ? _purple : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: active ? _purple : _border),
+                        ),
+                        child: Text(label, style: TextStyle(
+                          fontSize: 10, fontWeight: FontWeight.w600,
+                          color: active ? Colors.white : _text2)),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+          ]),
+          if (_loadingModulesOrChapters)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: LinearProgressIndicator(minHeight: 2),
+            )
+          else if (_availableModulesOrChapters.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  GestureDetector(
+                    onTap: () => setState(() => _selectedModuleOrChapter = null),
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: _selectedModuleOrChapter == null ? _purpleL.withValues(alpha: 0.25) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: _selectedModuleOrChapter == null ? _purpleL : _border),
+                      ),
+                      child: Text(
+                        _isCollegeSelected ? 'All Modules' : 'All Chapters',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: _selectedModuleOrChapter == null ? Colors.white : _text2,
+                        ),
+                      ),
                     ),
-                    child: Text(s, style: TextStyle(
-                      fontSize: 10, fontWeight: FontWeight.w600,
-                      color: active ? Colors.white : _text2)),
                   ),
-                );
-              }).toList(),
+                  ..._availableModulesOrChapters.map((item) {
+                    final value = _isCollegeSelected
+                        ? (item['subject'] ?? '').toString()
+                        : (item['chapter'] ?? '').toString();
+                    final label = _isCollegeSelected
+                        ? '${item['level_label'] ?? ''}: ${item['title'] ?? value}'
+                        : value;
+                    final active = _selectedModuleOrChapter == value;
+                    return GestureDetector(
+                      onTap: () {
+                        setState(() => _selectedModuleOrChapter = value);
+                        if (!_isCollegeSelected && value.isNotEmpty) {
+                          _ctrl.text = 'Explain $value in $_selectedSubject: ';
+                        }
+                      },
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: active ? _purpleL.withValues(alpha: 0.25) : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: active ? _purpleL : _border),
+                        ),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: active ? Colors.white : _text2,
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
             ),
-          ),
-        ),
-      ]),
+          ],
+        ],
+      ),
     );
   }
 
