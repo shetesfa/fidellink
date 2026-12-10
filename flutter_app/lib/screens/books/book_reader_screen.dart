@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
 import '../../core/api_config.dart';
+import '../../core/local_database.dart';
 
 class BookReaderScreen extends StatefulWidget {
   final int? initialGrade;
@@ -21,6 +23,8 @@ class BookReaderScreen extends StatefulWidget {
 class _BookReaderScreenState extends State<BookReaderScreen> {
   final _api = ApiClient();
 
+  static const _downloadedIndexKey = 'fidellink_downloaded_books_v1';
+
   static const _collegeDepartments = <Map<String, String>>[
     {'key': 'All', 'label': 'All Departments'},
     {'key': 'Automotive_Technology', 'label': 'Automotive Technology'},
@@ -34,15 +38,20 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
 
   int _selectedGrade = 9;
   String _selectedDepartment = 'All';
+  bool _downloadedOnly = false;
   bool _loadingBooks = false;
   List<Map<String, dynamic>> _books = [];
   String? _booksError;
 
-  // Active reading state
+  // Local downloaded books tracking
+  Map<String, Map<String, dynamic>> _downloadedIndex = {};
+  final Set<String> _downloadingKeys = {};
+
+  // Active reading state (reads from downloaded local book)
   Map<String, dynamic>? _activeBook;
-  Map<String, dynamic>? _activePage;
+  List<Map<String, dynamic>> _activeBookPages = [];
+  int _activePageIndex = 0;
   List<Map<String, dynamic>> _chapters = [];
-  bool _loadingPage = false;
   bool _showTextView = false;
 
   @override
@@ -51,19 +60,46 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
     if (widget.initialGrade != null) {
       _selectedGrade = widget.initialGrade!;
     }
-    if (widget.initialSubject != null && widget.initialGrade != null) {
-      _openBook({
-        'grade': widget.initialGrade!,
-        'subject': widget.initialSubject!,
-        'title': widget.initialSubject!,
-        'first_page': widget.initialPage ?? 1,
-      }, startPage: widget.initialPage ?? 1);
-    } else {
-      _loadBooks();
-    }
+    _init();
   }
 
+  Future<void> _init() async {
+    await _loadDownloadedIndex();
+    if (widget.initialSubject != null && widget.initialGrade != null) {
+      final key = _bookKey(widget.initialGrade!, widget.initialSubject!);
+      if (_downloadedIndex.containsKey(key)) {
+        await _openDownloadedBook(_downloadedIndex[key]!, startPage: widget.initialPage);
+        return;
+      }
+    }
+    await _loadBooks();
+  }
+
+  String _bookKey(int grade, String subject) => '${grade}__$subject';
+
+  String _bookStorageKey(int grade, String subject) =>
+      'fidellink_book_data_${grade}_${subject.hashCode}';
+
   bool get _isCollege => _selectedGrade >= 13;
+
+  Future<void> _loadDownloadedIndex() async {
+    try {
+      final raw = await LocalDatabase.getCache(_downloadedIndexKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          _downloadedIndex = decoded.map(
+            (k, v) => MapEntry(k.toString(), Map<String, dynamic>.from(v as Map)),
+          );
+        }
+      }
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _saveDownloadedIndex() async {
+    await LocalDatabase.putCache(_downloadedIndexKey, jsonEncode(_downloadedIndex));
+  }
 
   Future<void> _loadBooks() async {
     setState(() {
@@ -91,74 +127,137 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
         _loadingBooks = false;
       });
     } else {
+      // Offline fallback: show downloaded books if server is unreachable
       setState(() {
         _loadingBooks = false;
-        _booksError = res.message.isNotEmpty ? res.message : 'Failed to load books.';
+        _books = _downloadedIndex.values.toList();
+        _booksError = _books.isEmpty
+            ? (res.message.isNotEmpty ? res.message : 'Failed to load books.')
+            : null;
       });
     }
   }
 
-  Future<void> _openBook(Map<String, dynamic> book, {int? startPage}) async {
-    setState(() {
-      _activeBook = book;
-      _activePage = null;
-      _chapters = [];
-    });
-    final page = startPage ?? (book['first_page'] as num?)?.toInt() ?? 1;
-    await Future.wait([
-      _loadPage(page),
-      _loadChapters(),
-    ]);
-  }
+  Future<void> _downloadBook(Map<String, dynamic> book) async {
+    final grade = (book['grade'] as num).toInt();
+    final subject = book['subject'].toString();
+    final key = _bookKey(grade, subject);
 
-  Future<void> _loadPage(int pageNumber) async {
-    if (_activeBook == null) return;
-    setState(() => _loadingPage = true);
-
-    final grade = (_activeBook!['grade'] as num).toInt();
-    final subject = _activeBook!['subject'] as String;
+    if (_downloadingKeys.contains(key)) return;
+    setState(() => _downloadingKeys.add(key));
 
     final res = await _api.safeCall(() => _api.dio.get(
-          '/ai/textbook/page',
-          queryParameters: {
-            'grade': grade,
-            'subject': subject,
-            'page': pageNumber,
-          },
+          '/ai/textbook/download',
+          queryParameters: {'grade': grade, 'subject': subject},
         ));
 
     if (!mounted) return;
-    setState(() {
-      _loadingPage = false;
-      if (res.success && res.data?['page'] is Map) {
-        _activePage = Map<String, dynamic>.from(res.data!['page'] as Map);
+    if (res.success && res.data?['book'] is Map) {
+      final bookData = Map<String, dynamic>.from(res.data!['book'] as Map);
+      final pages = (bookData['pages'] as List? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+
+      await LocalDatabase.putCache(_bookStorageKey(grade, subject), jsonEncode(pages));
+      _downloadedIndex[key] = {
+        ...book,
+        'total_pages': pages.length,
+        'downloaded_at': DateTime.now().toIso8601String(),
+      };
+      await _saveDownloadedIndex();
+
+      if (!mounted) return;
+      setState(() => _downloadingKeys.remove(key));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${book['title'] ?? subject} downloaded (${pages.length} pages). Ready to read!'),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+    } else {
+      setState(() => _downloadingKeys.remove(key));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.message.isNotEmpty ? res.message : 'Download failed.'),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteDownloadedBook(Map<String, dynamic> book) async {
+    final grade = (book['grade'] as num).toInt();
+    final subject = book['subject'].toString();
+    final key = _bookKey(grade, subject);
+
+    await LocalDatabase.putCache(_bookStorageKey(grade, subject), '');
+    _downloadedIndex.remove(key);
+    await _saveDownloadedIndex();
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Removed ${book['title'] ?? subject} from device.')),
+    );
+  }
+
+  Future<void> _openDownloadedBook(Map<String, dynamic> book, {int? startPage}) async {
+    final grade = (book['grade'] as num).toInt();
+    final subject = book['subject'].toString();
+    final raw = await LocalDatabase.getCache(_bookStorageKey(grade, subject));
+
+    if (raw == null || raw.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please download this book first before reading.')),
+      );
+      return;
+    }
+
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List || decoded.isEmpty) return;
+      final pages = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+      // Build chapters list from downloaded pages
+      final seenChapters = <String>{};
+      final chapters = <Map<String, dynamic>>[];
+      for (var i = 0; i < pages.length; i++) {
+        final ch = pages[i]['chapter']?.toString().trim();
+        if (ch != null && ch.isNotEmpty && !seenChapters.contains(ch)) {
+          seenChapters.add(ch);
+          chapters.add({
+            'chapter': ch,
+            'page_index': i,
+            'page_number': pages[i]['page_number'] ?? (i + 1),
+          });
+        }
       }
-    });
-  }
 
-  Future<void> _loadChapters() async {
-    if (_activeBook == null) return;
-    final grade = (_activeBook!['grade'] as num).toInt();
-    final subject = _activeBook!['subject'] as String;
-    final res = await _api.safeCall(() => _api.dio.get(
-          '/ai/textbook/chapters/$grade/${Uri.encodeComponent(subject)}',
-          queryParameters: {'subject': subject},
-        ));
-    if (!mounted) return;
-    if (res.success && res.data?['chapters'] is List) {
+      var initialIdx = 0;
+      if (startPage != null) {
+        final found = pages.indexWhere((p) => (p['page_number'] as num?)?.toInt() == startPage);
+        if (found >= 0) initialIdx = found;
+      }
+
+      if (!mounted) return;
       setState(() {
-        _chapters = (res.data!['chapters'] as List)
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
+        _activeBook = book;
+        _activeBookPages = pages;
+        _activePageIndex = initialIdx;
+        _chapters = chapters;
       });
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open downloaded book. Try re-downloading.')),
+      );
     }
   }
 
   void _showJumpToPageDialog() {
-    if (_activePage == null) return;
-    final minP = (_activePage!['min_page'] as num?)?.toInt() ?? 1;
-    final maxP = (_activePage!['max_page'] as num?)?.toInt() ?? 999;
-    final ctrl = TextEditingController(text: '${_activePage!['page_number']}');
+    if (_activeBookPages.isEmpty) return;
+    final currentPageNo = _activeBookPages[_activePageIndex]['page_number'] ?? (_activePageIndex + 1);
+    final ctrl = TextEditingController(text: '$currentPageNo');
 
     showDialog(
       context: context,
@@ -169,7 +268,7 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
           keyboardType: TextInputType.number,
           autofocus: true,
           decoration: InputDecoration(
-            labelText: 'Page ($minP - $maxP)',
+            labelText: 'Page (1 - ${_activeBookPages.length})',
             border: const OutlineInputBorder(),
           ),
         ),
@@ -179,8 +278,15 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
             onPressed: () {
               final target = int.tryParse(ctrl.text.trim());
               Navigator.pop(ctx);
-              if (target != null && target >= minP && target <= maxP) {
-                _loadPage(target);
+              if (target != null) {
+                final idx = _activeBookPages.indexWhere(
+                  (p) => (p['page_number'] as num?)?.toInt() == target,
+                );
+                if (idx >= 0) {
+                  setState(() => _activePageIndex = idx);
+                } else if (target >= 1 && target <= _activeBookPages.length) {
+                  setState(() => _activePageIndex = target - 1);
+                }
               }
             },
             child: const Text('Go'),
@@ -214,15 +320,16 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
                   itemCount: _chapters.length,
                   itemBuilder: (_, i) {
                     final ch = _chapters[i];
-                    final title = (ch['chapter'] ?? ch['subject'] ?? 'Section').toString();
-                    final firstPage = (ch['first_page'] as num?)?.toInt() ?? 1;
+                    final title = (ch['chapter'] ?? 'Section').toString();
+                    final pageIdx = (ch['page_index'] as num?)?.toInt() ?? 0;
+                    final pageNo = (ch['page_number'] as num?)?.toInt() ?? (pageIdx + 1);
                     return ListTile(
                       leading: const Icon(Icons.bookmark_outline, color: Color(0xFF7C3AED)),
                       title: Text(title),
-                      trailing: Text('Pg $firstPage', style: const TextStyle(color: Colors.grey)),
+                      trailing: Text('Pg $pageNo', style: const TextStyle(color: Colors.grey)),
                       onTap: () {
                         Navigator.pop(ctx);
-                        _loadPage(firstPage);
+                        setState(() => _activePageIndex = pageIdx);
                       },
                     );
                   },
@@ -243,74 +350,92 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
   }
 
   Widget _buildLibraryView() {
+    final displayedBooks = _downloadedOnly
+        ? _downloadedIndex.values.toList()
+        : _books;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Textbook Library'),
         backgroundColor: const Color(0xFF7C3AED),
         foregroundColor: Colors.white,
         actions: [
+          FilterChip(
+            label: Text(
+              'Downloaded (${_downloadedIndex.length})',
+              style: TextStyle(
+                color: _downloadedOnly ? Colors.white : Colors.white70,
+                fontSize: 12,
+              ),
+            ),
+            selected: _downloadedOnly,
+            selectedColor: const Color(0xFF059669),
+            backgroundColor: Colors.white.withValues(alpha: 0.15),
+            side: BorderSide.none,
+            onSelected: (v) => setState(() => _downloadedOnly = v),
+          ),
           IconButton(icon: const Icon(Icons.refresh), onPressed: _loadBooks),
         ],
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Grade / College Level selector
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: List.generate(16, (i) {
-                      final g = i + 1;
-                      final label = g <= 12 ? 'Grade $g' : 'College L${g - 12}';
-                      final selected = _selectedGrade == g;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(label),
-                          selected: selected,
-                          onSelected: (_) {
-                            setState(() {
-                              _selectedGrade = g;
-                              if (g < 13) _selectedDepartment = 'All';
-                            });
-                            _loadBooks();
-                          },
-                        ),
-                      );
-                    }),
-                  ),
-                ),
-                if (_isCollege) ...[
-                  const SizedBox(height: 8),
+          if (!_downloadedOnly)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
-                      children: _collegeDepartments.map((dept) {
-                        final selected = _selectedDepartment == dept['key'];
+                      children: List.generate(16, (i) {
+                        final g = i + 1;
+                        final label = g <= 12 ? 'Grade $g' : 'College L${g - 12}';
+                        final selected = _selectedGrade == g;
                         return Padding(
                           padding: const EdgeInsets.only(right: 6),
-                          child: FilterChip(
-                            label: Text(dept['label']!),
+                          child: ChoiceChip(
+                            label: Text(label),
                             selected: selected,
                             onSelected: (_) {
-                              setState(() => _selectedDepartment = dept['key']!);
+                              setState(() {
+                                _selectedGrade = g;
+                                if (g < 13) _selectedDepartment = 'All';
+                              });
                               _loadBooks();
                             },
                           ),
                         );
-                      }).toList(),
+                      }),
                     ),
                   ),
+                  if (_isCollege) ...[
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: _collegeDepartments.map((dept) {
+                          final selected = _selectedDepartment == dept['key'];
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: FilterChip(
+                              label: Text(dept['label']!),
+                              selected: selected,
+                              onSelected: (_) {
+                                setState(() => _selectedDepartment = dept['key']!);
+                                _loadBooks();
+                              },
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
           Expanded(
             child: _loadingBooks
                 ? const Center(child: CircularProgressIndicator())
@@ -325,29 +450,82 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
                           ],
                         ),
                       )
-                    : _books.isEmpty
-                        ? const Center(child: Text('No textbooks found for this selection.'))
+                    : displayedBooks.isEmpty
+                        ? Center(
+                            child: Text(
+                              _downloadedOnly
+                                  ? 'No downloaded books yet. Download any book to read it.'
+                                  : 'No textbooks found for this selection.',
+                            ),
+                          )
                         : ListView.builder(
                             padding: const EdgeInsets.all(12),
-                            itemCount: _books.length,
+                            itemCount: displayedBooks.length,
                             itemBuilder: (_, i) {
-                              final b = _books[i];
+                              final b = displayedBooks[i];
+                              final grade = (b['grade'] as num).toInt();
+                              final subject = b['subject'].toString();
+                              final key = _bookKey(grade, subject);
+                              final isDownloaded = _downloadedIndex.containsKey(key);
+                              final isDownloading = _downloadingKeys.contains(key);
                               final dept = b['department'] as String?;
+
                               return Card(
                                 child: ListTile(
                                   leading: CircleAvatar(
-                                    backgroundColor: const Color(0xFF7C3AED).withValues(alpha: 0.15),
-                                    child: const Icon(Icons.menu_book, color: Color(0xFF7C3AED)),
+                                    backgroundColor: isDownloaded
+                                        ? const Color(0xFF059669).withValues(alpha: 0.15)
+                                        : const Color(0xFF7C3AED).withValues(alpha: 0.15),
+                                    child: Icon(
+                                      isDownloaded ? Icons.offline_pin : Icons.menu_book,
+                                      color: isDownloaded
+                                          ? const Color(0xFF059669)
+                                          : const Color(0xFF7C3AED),
+                                    ),
                                   ),
                                   title: Text(
-                                    (b['title'] ?? b['subject']).toString(),
+                                    (b['title'] ?? subject).toString(),
                                     style: const TextStyle(fontWeight: FontWeight.w600),
                                   ),
                                   subtitle: Text(
-                                    '${b['level_label']}${dept != null ? ' · ${dept.replaceAll('_', ' ')}' : ''} · ${b['total_pages']} pages',
+                                    '${b['level_label'] ?? (grade >= 13 ? 'College L${grade - 12}' : 'Grade $grade')}'
+                                    '${dept != null ? ' · ${dept.replaceAll('_', ' ')}' : ''}'
+                                    ' · ${b['total_pages']} pages'
+                                    '${isDownloaded ? ' · Downloaded' : ' · Tap Download to read'}',
                                   ),
-                                  trailing: const Icon(Icons.chevron_right),
-                                  onTap: () => _openBook(b),
+                                  trailing: isDownloading
+                                      ? const SizedBox(
+                                          width: 24,
+                                          height: 24,
+                                          child: CircularProgressIndicator(strokeWidth: 2.5),
+                                        )
+                                      : isDownloaded
+                                          ? Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                FilledButton(
+                                                  onPressed: () => _openDownloadedBook(b),
+                                                  child: const Text('Read'),
+                                                ),
+                                                IconButton(
+                                                  icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                                  tooltip: 'Remove download',
+                                                  onPressed: () => _deleteDownloadedBook(b),
+                                                ),
+                                              ],
+                                            )
+                                          : OutlinedButton.icon(
+                                              icon: const Icon(Icons.download_rounded, size: 18),
+                                              label: const Text('Download'),
+                                              onPressed: () => _downloadBook(b),
+                                            ),
+                                  onTap: () {
+                                    if (isDownloaded) {
+                                      _openDownloadedBook(b);
+                                    } else if (!isDownloading) {
+                                      _downloadBook(b);
+                                    }
+                                  },
                                 ),
                               );
                             },
@@ -360,10 +538,10 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
 
   Widget _buildReaderView() {
     final title = (_activeBook?['title'] ?? _activeBook?['subject'] ?? 'Book').toString();
-    final page = _activePage;
+    final page = _activeBookPages.isNotEmpty ? _activeBookPages[_activePageIndex] : null;
     final imageUrl = page != null ? ApiConfig.resolveMediaUrl(page['image_url']?.toString()) : null;
-    final prevPage = (page?['prev_page'] as num?)?.toInt();
-    final nextPage = (page?['next_page'] as num?)?.toInt();
+    final hasPrev = _activePageIndex > 0;
+    final hasNext = _activePageIndex < _activeBookPages.length - 1;
     final isWide = MediaQuery.sizeOf(context).width >= 900;
 
     return Scaffold(
@@ -376,7 +554,7 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
             } else {
               setState(() {
                 _activeBook = null;
-                _activePage = null;
+                _activeBookPages = [];
               });
             }
           },
@@ -404,19 +582,17 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
           ),
         ],
       ),
-      body: _loadingPage
-          ? const Center(child: CircularProgressIndicator())
-          : page == null
-              ? const Center(child: Text('Could not load this page.'))
-              : isWide
-                  ? Row(
-                      children: [
-                        Expanded(flex: 3, child: _buildImagePane(imageUrl)),
-                        const VerticalDivider(width: 1),
-                        Expanded(flex: 2, child: _buildTextPane(page)),
-                      ],
-                    )
-                  : (_showTextView ? _buildTextPane(page) : _buildImagePane(imageUrl)),
+      body: page == null
+          ? const Center(child: Text('No pages in this book.'))
+          : isWide
+              ? Row(
+                  children: [
+                    Expanded(flex: 3, child: _buildImagePane(imageUrl, page)),
+                    const VerticalDivider(width: 1),
+                    Expanded(flex: 2, child: _buildTextPane(page)),
+                  ],
+                )
+              : (_showTextView ? _buildTextPane(page) : _buildImagePane(imageUrl, page)),
       bottomNavigationBar: page == null
           ? null
           : SafeArea(
@@ -430,19 +606,19 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     OutlinedButton.icon(
-                      onPressed: prevPage != null ? () => _loadPage(prevPage) : null,
+                      onPressed: hasPrev ? () => setState(() => _activePageIndex--) : null,
                       icon: const Icon(Icons.chevron_left),
                       label: const Text('Prev'),
                     ),
                     TextButton(
                       onPressed: _showJumpToPageDialog,
                       child: Text(
-                        'Page ${page['printed_page_number'] ?? page['page_number']} / ${page['max_page'] ?? page['total_pages']}',
+                        'Page ${page['printed_page_number'] ?? page['page_number']} / ${_activeBookPages.length}',
                         style: const TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),
                     FilledButton.icon(
-                      onPressed: nextPage != null ? () => _loadPage(nextPage) : null,
+                      onPressed: hasNext ? () => setState(() => _activePageIndex++) : null,
                       icon: const Icon(Icons.chevron_right),
                       label: const Text('Next'),
                     ),
@@ -453,9 +629,9 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
     );
   }
 
-  Widget _buildImagePane(String? imageUrl) {
+  Widget _buildImagePane(String? imageUrl, Map<String, dynamic> page) {
     if (imageUrl == null) {
-      return const Center(child: Text('No page image available.'));
+      return _buildTextPane(page);
     }
     return InteractiveViewer(
       minScale: 0.8,
@@ -468,12 +644,7 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
             if (progress == null) return child;
             return const Center(child: CircularProgressIndicator());
           },
-          errorBuilder: (_, __, ___) => const Center(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('Could not load page image. Switch to text view from the top bar.'),
-            ),
-          ),
+          errorBuilder: (_, __, ___) => _buildTextPane(page),
         ),
       ),
     );

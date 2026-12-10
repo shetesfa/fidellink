@@ -39,6 +39,7 @@ Route::prefix('ai/textbook')->group(function () {
     Route::get('/search', [TextbookAiController::class, 'search']);
     Route::get('/departments', [TextbookAiController::class, 'departments']);
     Route::get('/books', [TextbookAiController::class, 'books']);
+    Route::get('/download', [TextbookAiController::class, 'downloadBook']);
     Route::get('/page', [TextbookAiController::class, 'page']);
     Route::get('/chapters/{grade}/{subject}', [TextbookAiController::class, 'chapters']);
     Route::get('/status', [TextbookAiController::class, 'status']);

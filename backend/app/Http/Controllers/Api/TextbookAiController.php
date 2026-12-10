@@ -458,6 +458,57 @@ class TextbookAiController extends Controller
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    //  GET /api/ai/textbook/download?grade=9&subject=Biology
+    // ─────────────────────────────────────────────────────────────────────────
+    public function downloadBook(Request $request): JsonResponse
+    {
+        $db = $this->openDb();
+        if (!$db) return response()->json(['error' => 'Database not ready'], 503);
+
+        $grade = (int) $request->query('grade', 0);
+        $subject = trim((string) $request->query('subject', ''));
+
+        if ($grade < 1 || $grade > 16 || $subject === '') {
+            return response()->json(['success' => false, 'message' => 'grade and subject are required'], 422);
+        }
+
+        $stmt = $db->prepare(
+            "SELECT page_number, printed_page_number, chapter, content
+             FROM textbook_pages
+             WHERE grade = ? AND subject = ?
+             ORDER BY page_number ASC"
+        );
+        $stmt->execute([$grade, $subject]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+        if (empty($rows)) {
+            return response()->json(['success' => false, 'message' => 'Book not found'], 404);
+        }
+
+        $encodedSub = rawurlencode($subject);
+        $pages = array_map(function ($r) use ($grade, $encodedSub) {
+            $p = (int) $r['page_number'];
+            return [
+                'page_number' => $p,
+                'printed_page_number' => $r['printed_page_number'] ?? $p,
+                'chapter' => $r['chapter'],
+                'content' => $r['content'] ?? '',
+                'image_url' => "/api/ai/textbook/page-image/{$grade}/{$encodedSub}/{$p}",
+            ];
+        }, $rows);
+
+        return response()->json([
+            'success' => true,
+            'book' => [
+                'grade' => $grade,
+                'subject' => $subject,
+                'total_pages' => count($pages),
+                'pages' => $pages,
+            ],
+        ]);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     //  GET /api/ai/textbook/page?grade=9&subject=Biology&page=1
     // ─────────────────────────────────────────────────────────────────────────
     public function page(Request $request): JsonResponse
