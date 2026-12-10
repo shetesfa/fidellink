@@ -24,7 +24,7 @@ COPY . /var/www/html
 # build cache cleared (or touch this file).
 RUN mkdir -p /var/www/textbook_ai/data \
  && curl -fL -o /var/www/textbook_ai/data/textbooks.db \
-      https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/textbooks.db \
+      https://media.githubusercontent.com/media/shetesfa/fidellink/main/textbook_ai/data/textbooks.db \
  && chown -R www-data:www-data /var/www/textbook_ai
 
 RUN composer require symfony/brevo-mailer:^7.3 symfony/http-client:^7.3 --no-interaction --no-scripts \
