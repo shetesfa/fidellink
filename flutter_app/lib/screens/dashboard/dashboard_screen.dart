@@ -16,6 +16,7 @@ import '../meetings/meetings_screen.dart';
 import '../study_rooms/study_rooms_screen.dart';
 import '../grade_pack/grade_pack_screen.dart';
 import '../books/book_reader_screen.dart';
+import '../exams/past_exams_screen.dart';
 
 
 // Brand colors matching the web app
@@ -545,6 +546,11 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
           avatar: const Icon(Icons.menu_book_outlined, size: 18, color: EduColors.brand600),
           label: const Text('Read Books'),
           onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BookReaderScreen())),
+        ),
+        ActionChip(
+          avatar: const Icon(Icons.quiz_outlined, size: 18, color: EduColors.colorAmber),
+          label: const Text('Past Exams'),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PastExamsScreen())),
         ),
         ActionChip(
           avatar: const Icon(Icons.video_call_outlined, size: 18, color: EduColors.brand600),
