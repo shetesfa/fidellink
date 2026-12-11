@@ -422,7 +422,8 @@ class TextbookAiController extends Controller
         $grade = $request->query('grade');
         $department = trim((string) $request->query('department', ''));
 
-        $sql = "SELECT grade, subject, COUNT(*) as total_pages, MIN(page_number) as first_page, MAX(page_number) as last_page
+        $sql = "SELECT grade, subject, COUNT(*) as total_pages, MIN(page_number) as first_page, MAX(page_number) as last_page,
+                       SUM(LENGTH(COALESCE(content, ''))) as text_bytes
                 FROM textbook_pages WHERE 1=1";
         $params = [];
 
@@ -444,15 +445,20 @@ class TextbookAiController extends Controller
             $sub = (string) $r['subject'];
             $parts = explode(' - ', $sub, 2);
             $g = (int) $r['grade'];
+            $totalPages = (int) $r['total_pages'];
+            $textBytes = (int) ($r['text_bytes'] ?? 0);
+            // Actual JSON payload size for offline text + metadata (~140 B/page overhead)
+            $downloadMb = max(0.1, round(($textBytes + $totalPages * 140) / 1048576, 1));
             return [
                 'grade' => $g,
                 'level_label' => $g >= 13 ? 'Level ' . ($g - 12) : 'Grade ' . $g,
                 'subject' => $sub,
                 'department' => $g >= 13 ? trim($parts[0]) : null,
                 'title' => ($g >= 13 && isset($parts[1])) ? trim($parts[1]) : $sub,
-                'total_pages' => (int) $r['total_pages'],
+                'total_pages' => $totalPages,
                 'first_page' => (int) $r['first_page'],
                 'last_page' => (int) $r['last_page'],
+                'download_mb' => $downloadMb,
             ];
         }, $rows);
 
@@ -1743,11 +1749,28 @@ PROMPT;
         }
 
         $matchIdx = null;
-        foreach ($needles as $needle) {
+        $bestHits = 0;
+        // Prioritize exact numbered item match first (e.g. "Example 2", "Exercise 1.3", "5.")
+        if (!empty($needles) && preg_match('/^(example|exercise|question|q|unit|chapter|\d+\.)/i', $needles[0])) {
             foreach ($lines as $idx => $line) {
-                if (mb_stripos($line, $needle) !== false) {
+                if (mb_stripos($line, $needles[0]) !== false) {
                     $matchIdx = $idx;
-                    break 2;
+                    $bestHits = 99;
+                    break;
+                }
+            }
+        }
+        if ($matchIdx === null && !empty($needles)) {
+            foreach ($lines as $idx => $line) {
+                $hits = 0;
+                foreach ($needles as $needle) {
+                    if (mb_stripos($line, $needle) !== false) {
+                        $hits++;
+                    }
+                }
+                if ($hits > $bestHits) {
+                    $bestHits = $hits;
+                    $matchIdx = $idx;
                 }
             }
         }

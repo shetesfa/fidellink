@@ -469,6 +469,8 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
                               final isDownloaded = _downloadedIndex.containsKey(key);
                               final isDownloading = _downloadingKeys.contains(key);
                               final dept = b['department'] as String?;
+                              final dlMb = (b['download_mb'] as num?)?.toStringAsFixed(1);
+                              final sizeLabel = dlMb != null ? ' · $dlMb MB' : '';
 
                               return Card(
                                 child: ListTile(
@@ -490,7 +492,7 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
                                   subtitle: Text(
                                     '${b['level_label'] ?? (grade >= 13 ? 'College L${grade - 12}' : 'Grade $grade')}'
                                     '${dept != null ? ' · ${dept.replaceAll('_', ' ')}' : ''}'
-                                    ' · ${b['total_pages']} pages'
+                                    ' · ${b['total_pages']} pages$sizeLabel'
                                     '${isDownloaded ? ' · Downloaded' : ' · Tap Download to read'}',
                                   ),
                                   trailing: isDownloading
@@ -516,7 +518,7 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
                                             )
                                           : OutlinedButton.icon(
                                               icon: const Icon(Icons.download_rounded, size: 18),
-                                              label: const Text('Download'),
+                                              label: Text(dlMb != null ? 'Download ($dlMb MB)' : 'Download'),
                                               onPressed: () => _downloadBook(b),
                                             ),
                                   onTap: () {
