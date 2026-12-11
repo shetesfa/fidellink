@@ -224,10 +224,11 @@ class _AiScreenState extends State<AiScreen> {
             : _selectedSubject;
 
         final res = await _api.safeCall(() => _api.dio.post('/ai/textbook/query', data: {
-          'question': effectiveQuestion,
+          'question': text,
           'grades': _selectedGrades.toList(),
           'subjects': _selectedSubject == 'All' ? [] : [activeSubject],
           'language': _language,
+          'deep_think': _deepThink,
           'history': history,
         }));
         if (res.success && res.data != null) {

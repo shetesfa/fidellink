@@ -55,14 +55,16 @@ class TextbookAiController extends Controller
             'subjects'   => 'nullable|array',
             'subjects.*' => 'nullable|string|max:100',
             'language'   => 'nullable|string|in:en,am,om,ti',
+            'deep_think' => 'nullable|boolean',
             'history'    => 'nullable|array',
         ]);
 
-        $question = trim($request->input('question'));
-        $grades   = $request->input('grades');    // e.g. [9] — UI selection wins
-        $subjects = $request->input('subjects', []); // e.g. ['Biology']
-        $language = $request->input('language', 'en');
-        $history  = $request->input('history', []);
+        $question  = trim($request->input('question'));
+        $grades    = $request->input('grades');    // e.g. [9] — UI selection wins
+        $subjects  = $request->input('subjects', []); // e.g. ['Biology']
+        $language  = $request->input('language', 'en');
+        $deepThink = (bool) $request->input('deep_think', false);
+        $history   = $request->input('history', []);
 
         // Auto-detect Amharic Ethiopic characters in question
         if (preg_match('/[\x{1200}-\x{137F}]/u', $question)) {
@@ -196,7 +198,7 @@ class TextbookAiController extends Controller
         $suggestedActions = ['Explain more', 'Give 2 examples', 'Quiz me', 'Show textbook page'];
 
         // 3b. Check AI Response Cache first (0 tokens, works offline!)
-        $cacheKey = $this->buildCacheKey($question, $grades, $subjects, $language);
+        $cacheKey = $this->buildCacheKey($question . ($deepThink ? '|deep' : ''), $grades, $subjects, $language);
         $cached = $this->getCachedResponse($cacheKey);
         if ($cached !== null) {
             return response()->json([
@@ -211,7 +213,7 @@ class TextbookAiController extends Controller
         }
 
         // 4. Build teaching prompt
-        $prompt = $this->buildTeachingPrompt($question, $pages, $grades, $language, $intent, $resolvedTopic);
+        $prompt = $this->buildTeachingPrompt($question, $pages, $grades, $language, $intent, $resolvedTopic, $deepThink);
 
         // 5. Try Free Cloud AI Router FIRST (Gemini, Groq, Cohere, Mistral, HuggingFace)
         $routerResponse = $this->aiRouter->ask($prompt, ['language' => $language, 'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN)]);
@@ -855,33 +857,68 @@ class TextbookAiController extends Controller
 
         foreach ($ftsModes as $ftsQuery) {
             try {
-                $sql = "
-                    SELECT tp.grade, tp.subject, tp.page_number, tp.chapter,
-                           SUBSTR(tp.content, 1, 2000) as content_preview,
-                           tp.image_path
-                    FROM textbook_fts fts
-                    JOIN textbook_pages tp ON fts.rowid = tp.id
-                    WHERE textbook_fts MATCH " . $db->quote($ftsQuery) . "
-                      AND tp.grade IN ({$gradePlaceholders})
-                ";
-                $params = [...$grades];
-
-                if (!empty($subjects)) {
-                    $subjectConditions = implode(' OR ', array_fill(0, count($subjects), 'tp.subject LIKE ?'));
-                    $sql .= " AND ({$subjectConditions})";
-                    foreach ($subjects as $s) {
-                        $params[] = "%{$s}%";
+                if (count($grades) > 1) {
+                    // When multiple levels/grades are selected (e.g. College L1-L4),
+                    // gather top matches from EACH selected grade so L1 (Access), L2, L3 (SQL), L4 are all represented.
+                    $results = [];
+                    $perGradeLimit = count($grades) <= 4 ? 2 : 1;
+                    foreach ($grades as $g) {
+                        $gSql = "
+                            SELECT tp.grade, tp.subject, tp.page_number, tp.chapter,
+                                   SUBSTR(tp.content, 1, 2000) as content_preview,
+                                   tp.image_path
+                            FROM textbook_fts fts
+                            JOIN textbook_pages tp ON fts.rowid = tp.id
+                            WHERE textbook_fts MATCH " . $db->quote($ftsQuery) . "
+                              AND tp.grade = ?
+                        ";
+                        $gParams = [(int) $g];
+                        if (!empty($subjects)) {
+                            $subjectConditions = implode(' OR ', array_fill(0, count($subjects), 'tp.subject LIKE ?'));
+                            $gSql .= " AND ({$subjectConditions})";
+                            foreach ($subjects as $s) {
+                                $gParams[] = "%{$s}%";
+                            }
+                        }
+                        $gSql .= " ORDER BY CASE WHEN tp.page_number > 10 AND tp.content NOT LIKE '%Table of Contents%' THEN 0 ELSE 1 END ASC, rank LIMIT {$perGradeLimit}";
+                        $gStmt = $db->prepare($gSql);
+                        $gStmt->execute($gParams);
+                        foreach ($gStmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                            $results[] = $row;
+                        }
                     }
-                }
+                    if (!empty($results)) {
+                        return $this->expandAdjacentPages($db, $results, 8);
+                    }
+                } else {
+                    $sql = "
+                        SELECT tp.grade, tp.subject, tp.page_number, tp.chapter,
+                               SUBSTR(tp.content, 1, 2000) as content_preview,
+                               tp.image_path
+                        FROM textbook_fts fts
+                        JOIN textbook_pages tp ON fts.rowid = tp.id
+                        WHERE textbook_fts MATCH " . $db->quote($ftsQuery) . "
+                          AND tp.grade IN ({$gradePlaceholders})
+                    ";
+                    $params = [...$grades];
 
-                $sql .= " ORDER BY CASE WHEN tp.page_number > 10 AND tp.content NOT LIKE '%Table of Contents%' THEN 0 ELSE 1 END ASC, rank LIMIT 4";
+                    if (!empty($subjects)) {
+                        $subjectConditions = implode(' OR ', array_fill(0, count($subjects), 'tp.subject LIKE ?'));
+                        $sql .= " AND ({$subjectConditions})";
+                        foreach ($subjects as $s) {
+                            $params[] = "%{$s}%";
+                        }
+                    }
 
-                $stmt = $db->prepare($sql);
-                $stmt->execute($params);
-                $results = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+                    $sql .= " ORDER BY CASE WHEN tp.page_number > 10 AND tp.content NOT LIKE '%Table of Contents%' THEN 0 ELSE 1 END ASC, rank LIMIT 4";
 
-                if (!empty($results)) {
-                    return $this->expandAdjacentPages($db, $results, 5);
+                    $stmt = $db->prepare($sql);
+                    $stmt->execute($params);
+                    $results = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+                    if (!empty($results)) {
+                        return $this->expandAdjacentPages($db, $results, 5);
+                    }
                 }
             } catch (\Exception $e) {
                 Log::error('TextbookAI search error: ' . $e->getMessage());
@@ -1575,18 +1612,20 @@ class TextbookAiController extends Controller
         ];
     }
 
-    private function buildTeachingPrompt(string $question, array $pages, array $grades, string $language, string $intent = 'new_topic', string $resolvedTopic = ''): string
+    private function buildTeachingPrompt(string $question, array $pages, array $grades, string $language, string $intent = 'new_topic', string $resolvedTopic = '', bool $deepThink = false): string
     {
-        $gradeStr    = 'Grade ' . implode(' & ', $grades);
+        $gradeLabels = array_map(fn($g) => ((int) $g >= 13) ? ('College Level ' . ((int) $g - 12)) : "Grade {$g}", $grades);
+        $gradeStr    = implode(' & ', $gradeLabels);
         $contextParts = [];
 
         foreach ($pages as $i => $page) {
+            $pgGrade = (int) $page['grade'];
+            $pgLabel = $pgGrade >= 13 ? ('College Level ' . ($pgGrade - 12)) : "Grade {$pgGrade}";
             $contextParts[] = sprintf(
-                "[Source %d] %s — Grade %d %s, Page %d (%s):\n%s",
+                "[Source %d] %s — %s, Page %d (%s):\n%s",
                 $i + 1,
                 $page['subject'],
-                $page['grade'],
-                $page['subject'],
+                $pgLabel,
                 $page['page_number'],
                 $page['chapter'] ?? 'General',
                 $page['content_preview']
@@ -1610,11 +1649,15 @@ class TextbookAiController extends Controller
         };
 
         $langInstruction = match($language) {
-            'am' => "IMPORTANT: The student prefers Amharic. Respond primarily in Amharic (አማርኛ). Use Amharic for explanations but keep subject terms (formulas, chemical names etc.) in English.",
+            'am' => "IMPORTANT: Write in natural, clear, everyday Ethiopian Amharic (ቀላልና ግልጽ የኢትዮጵያ አማርኛ). NEVER invent awkward, obscure, or literal machine-translated Amharic words. Keep technical IT, database, and scientific terms (e.g., Database, DBMS, MS Access, SQL, Table, Query, Primary Key, Record, Field) in English with clear Amharic explanations.",
             'om' => "IMPORTANT: The student prefers Afaan Oromo. Respond in Afaan Oromo where possible.",
             'ti' => "IMPORTANT: The student prefers Tigrinya. Respond in Tigrinya where possible.",
             default => "Respond in clear, simple English.",
         };
+
+        $deepThinkBlock = $deepThink
+            ? "\n6. DEEP THINK MODE IS ON: Give a thorough, step-by-step structured explanation covering exact definitions, how concepts differ or build across ALL selected levels/modules (e.g., Level 1 vs Level 2 vs Level 3/SQL if present in the sources), concrete examples/commands from the sources, and exact citations."
+            : '';
 
         return <<<PROMPT
 You are ፊደልሊንክ AI (FidelLink AI) — a powerful, expert study assistant for Ethiopian school and college students.
@@ -1636,8 +1679,8 @@ TEACHING RULES — FOLLOW STRICTLY:
    ### Explanation (numbered steps & examples)
    ### Textbook References
 3. If the sources do not contain enough information to answer exactly, say: "I could not find enough information in your selected textbook. Would you like a general explanation?"
-4. Cite relevant sources as "Grade X Subject, page Y".
-5. {$langInstruction}
+4. Cite relevant sources as "Grade X / College Level Y Subject, page Z".
+5. {$langInstruction}{$deepThinkBlock}
 
 STUDENT QUESTION: {$question}
 
