@@ -14,7 +14,6 @@ import '../notifications/notifications_screen.dart';
 import '../search/search_screen.dart';
 import '../meetings/meetings_screen.dart';
 import '../study_rooms/study_rooms_screen.dart';
-import '../grade_pack/grade_pack_screen.dart';
 import '../books/book_reader_screen.dart';
 import '../exams/past_exams_screen.dart';
 
@@ -561,11 +560,6 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
           avatar: const Icon(Icons.groups_2_outlined, size: 18, color: EduColors.colorBlue),
           label: Text(l10n.studyRooms),
           onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StudyRoomsScreen())),
-        ),
-        ActionChip(
-          avatar: const Icon(Icons.inventory_2_outlined, size: 18, color: EduColors.colorGreen),
-          label: Text(l10n.gradePacks),
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const GradePackScreen())),
         ),
       ],
     );

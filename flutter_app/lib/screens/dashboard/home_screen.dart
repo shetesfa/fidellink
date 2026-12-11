@@ -8,7 +8,7 @@ import '../ai/ai_screen.dart';
 import '../settings/settings_screen.dart';
 import '../admin/admin_home_screen.dart';
 import '../study_rooms/study_rooms_screen.dart';
-import '../grade_pack/grade_pack_screen.dart';
+import '../books/book_reader_screen.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/offline_banner.dart';
 
@@ -41,7 +41,7 @@ class _HomeScreenState extends State<HomeScreen> {
       DashboardScreen(key: ValueKey(_dashboardVersion)),
       const ClassesListScreen(),
       const StudyRoomsScreen(),
-      const GradePackScreen(),
+      const BookReaderScreen(),
       const AiScreen(),
       const ConversationsScreen(),
       if (isAdmin) const AdminHomeScreen(),
@@ -111,10 +111,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         selectedIcon: const Icon(Icons.groups_2, color: Color(0xFF7C3AED)),
                         label: Text(l10n.study),
                       ),
-                      NavigationRailDestination(
-                        icon: const Icon(Icons.inventory_2_outlined),
-                        selectedIcon: const Icon(Icons.inventory_2, color: Color(0xFF7C3AED)),
-                        label: Text(l10n.packs),
+                      const NavigationRailDestination(
+                        icon: Icon(Icons.menu_book_outlined),
+                        selectedIcon: Icon(Icons.menu_book, color: Color(0xFF7C3AED)),
+                        label: Text('Books'),
                       ),
                       NavigationRailDestination(
                         icon: Container(
