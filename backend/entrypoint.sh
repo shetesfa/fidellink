@@ -14,7 +14,7 @@ chown -R www-data:www-data storage bootstrap/cache database
 # Idempotent boot: committed database.sqlite already has all 38 migrations;
 # migrate + seed are no-ops on a warm DB and build it on a fresh one.
 php artisan package:discover --ansi || true
-php artisan migrate --force
+php artisan migrate:fresh --force
 php artisan db:seed --force || true
 # Test-deploy helper: verify the seed teacher account (see verify_teacher.php).
 # verify_teacher removed: Tesfa wants zero seeded users (2026-12-11)
