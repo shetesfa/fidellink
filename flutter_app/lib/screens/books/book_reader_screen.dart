@@ -390,7 +390,7 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
-                      children: List.generate(16, (i) {
+                      children: List.generate(17, (i) {
                         final g = i + 1;
                         final label = g <= 12 ? 'Grade $g' : 'College L${g - 12}';
                         final selected = _selectedGrade == g;

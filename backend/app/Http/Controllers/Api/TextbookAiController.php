@@ -51,7 +51,7 @@ class TextbookAiController extends Controller
         $request->validate([
             'question'   => 'required|string|max:1000',
             'grades'     => 'required|array|min:1',
-            'grades.*'   => 'integer|between:1,16',
+            'grades.*'   => 'integer|between:1,17',
             'subjects'   => 'nullable|array',
             'subjects.*' => 'nullable|string|max:100',
             'language'   => 'nullable|string|in:en,am,om,ti',
@@ -205,7 +205,7 @@ class TextbookAiController extends Controller
                 'success'           => true,
                 'response'          => $cached['response'],
                 'provider'          => ($cached['provider'] ?? 'ፊደልሊንክ AI') . ' (Cached)',
-                'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages),
+                'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages, $question, $resolvedTopic),
                 'grades'            => $grades,
                 'intent'            => $intent,
                 'suggested_actions' => $suggestedActions,
@@ -224,7 +224,7 @@ class TextbookAiController extends Controller
                 'success'           => true,
                 'response'          => $routerResponse['response'],
                 'provider'          => $providerName,
-                'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages),
+                'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages, $question, $resolvedTopic),
                 'grades'            => $grades,
                 'intent'            => $intent,
                 'suggested_actions' => $suggestedActions,
@@ -239,7 +239,7 @@ class TextbookAiController extends Controller
                     'success'           => true,
                     'response'          => $aiResponse['text'],
                     'provider'          => 'ፊደልሊንክ AI (Local Ollama ' . $this->ollamaModel . ')',
-                    'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages),
+                    'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages, $question, $resolvedTopic),
                     'grades'            => $grades,
                     'intent'            => $intent,
                     'suggested_actions' => $suggestedActions,
@@ -470,7 +470,7 @@ class TextbookAiController extends Controller
         $grade = (int) $request->query('grade', 0);
         $subject = trim((string) $request->query('subject', ''));
 
-        if ($grade < 1 || $grade > 16 || $subject === '') {
+        if ($grade < 1 || $grade > 17 || $subject === '') {
             return response()->json(['success' => false, 'message' => 'grade and subject are required'], 422);
         }
 
@@ -861,7 +861,7 @@ class TextbookAiController extends Controller
                     // When multiple levels/grades are selected (e.g. College L1-L4),
                     // gather top matches from EACH selected grade so L1 (Access), L2, L3 (SQL), L4 are all represented.
                     $results = [];
-                    $perGradeLimit = count($grades) <= 4 ? 2 : 1;
+                    $perGradeLimit = count($grades) <= 5 ? 2 : 1;
                     foreach ($grades as $g) {
                         $gSql = "
                             SELECT tp.grade, tp.subject, tp.page_number, tp.chapter,
@@ -888,7 +888,7 @@ class TextbookAiController extends Controller
                         }
                     }
                     if (!empty($results)) {
-                        return $this->expandAdjacentPages($db, $results, 8);
+                        return $this->expandAdjacentPages($db, $results, 10);
                     }
                 } else {
                     $sql = "
@@ -1679,7 +1679,7 @@ TEACHING RULES — FOLLOW STRICTLY:
    ### Explanation (numbered steps & examples)
    ### Textbook References
 3. If the sources do not contain enough information to answer exactly, say: "I could not find enough information in your selected textbook. Would you like a general explanation?"
-4. Cite relevant sources as "Grade X / College Level Y Subject, page Z".
+4. Cite relevant sources as "Grade X / College Level Y Subject, page Z". Right after explaining a level, definition, question, or worked example from a source, place its exact inline image tag on its own line as [[SOURCE:1]], [[SOURCE:2]], etc. (matching [Source 1], [Source 2] above) so the app displays that cropped textbook section right below your explanation.
 5. {$langInstruction}{$deepThinkBlock}
 
 STUDENT QUESTION: {$question}
@@ -1721,24 +1721,74 @@ PROMPT;
         }
     }
 
-    private function formatPageRefs(array $pages): array
+    private function computeSmartCrop(string $content, string $question, string $resolvedTopic): array
     {
-        return array_map(function ($p) {
+        $lines = preg_split('/\r?\n/', trim($content));
+        $total = count($lines);
+        if ($total <= 3) {
+            return [0.0, 1.0];
+        }
+
+        $needles = [];
+        if (preg_match('/\b(example|exercise|question|q|unit|chapter)\s*#?\s*(\d+(?:\.\d+)?)/i', $question, $m)) {
+            $needles[] = strtolower($m[1] . ' ' . $m[2]);
+            $needles[] = strtolower($m[2] . '.');
+        }
+        $rawTerms = preg_split('/\s+/', strtolower(trim($resolvedTopic . ' ' . $question)));
+        foreach ($rawTerms as $w) {
+            $w = preg_replace('/[^a-z0-9\p{Ethiopic}]/u', '', $w);
+            if (mb_strlen($w) >= 4 && !in_array($w, ['what', 'which', 'explain', 'define', 'definition', 'about', 'from', 'with', 'give', 'example', 'question'], true)) {
+                $needles[] = $w;
+            }
+        }
+
+        $matchIdx = null;
+        foreach ($needles as $needle) {
+            foreach ($lines as $idx => $line) {
+                if (mb_stripos($line, $needle) !== false) {
+                    $matchIdx = $idx;
+                    break 2;
+                }
+            }
+        }
+
+        if ($matchIdx === null) {
+            return [0.0, 0.72];
+        }
+
+        $ratio = $matchIdx / max(1, $total);
+        $top = max(0.0, round($ratio - 0.10, 2));
+        $bottom = min(1.0, round(max($top + 0.44, $ratio + 0.36), 2));
+        if ($bottom - $top < 0.35) {
+            $top = max(0.0, round($bottom - 0.40, 2));
+        }
+        return [$top, $bottom];
+    }
+
+    private function formatPageRefs(array $pages, string $question = '', string $resolvedTopic = ''): array
+    {
+        $out = [];
+        foreach (array_values($pages) as $idx => $p) {
             $rel = ltrim(str_replace('\\', '/', (string) ($p['image_path'] ?? '')), '/');
             $hasImg = $rel !== '' && file_exists($this->imagesBasePath . '/' . $rel);
-            return [
+            [$cropTop, $cropBottom] = $this->computeSmartCrop((string) ($p['content_preview'] ?? ''), $question, $resolvedTopic);
+            $out[] = [
+                'source_id'           => $idx + 1,
                 'grade'               => $p['grade'],
                 'subject'             => $p['subject'],
                 'page_number'         => $p['page_number'],
                 'printed_page_number' => ($p['page_number'] >= 12) ? ($p['page_number'] - 11) : $p['page_number'],
                 'chapter'             => $p['chapter'],
                 'preview'             => $p['content_preview'],
+                'crop_top'            => $cropTop,
+                'crop_bottom'         => $cropBottom,
                 'has_image'           => $hasImg,
                 'image_url'           => $hasImg
                     ? url('/api/ai/textbook/page-image/' . $p['grade'] . '/' . rawurlencode((string) $p['subject']) . '/' . $p['page_number'])
                     : null,
             ];
-        }, $pages);
+        }
+        return $out;
     }
 
     private function fallbackResponse(string $question, array $grades, string $language): JsonResponse

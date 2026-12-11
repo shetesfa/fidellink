@@ -85,14 +85,14 @@ def parse_college_meta(pdf_path: Path):
     rel = pdf_path.relative_to(COLLEGE_ROOT)
     dept = rel.parts[0]
     fname = pdf_path.name
-    m = re.match(r"^(level[1-4])\s+(.+)\.pdf$", fname, re.I)
+    m = re.match(r"^(level[1-5])\s+(.+)\.pdf$", fname, re.I)
     if m:
         c_level = m.group(1).lower()
         module_title = m.group(2).strip(" _")
     else:
         c_level = "level1"
         for p in rel.parts:
-            lm = re.search(r"level\s*([1-4])", p, re.I)
+            lm = re.search(r"level\s*([1-5])", p, re.I)
             if lm:
                 c_level = f"level{lm.group(1)}"
                 break

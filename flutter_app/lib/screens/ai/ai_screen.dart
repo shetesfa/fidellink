@@ -101,7 +101,7 @@ class _AiScreenState extends State<AiScreen> {
       gradeLabel = 'No Grade';
     } else if (_isCollegeSelected) {
       gradeLabel = grades.length == 4
-          ? 'College L1–L4'
+          ? 'College L1–L5'
           : grades.map((g) => 'L${g - 12}').join(',');
     } else if (grades.length > 3) {
       gradeLabel = '${grades.length} Grades';
@@ -365,7 +365,7 @@ class _AiScreenState extends State<AiScreen> {
                             ('Primary (1–6)', [1, 2, 3, 4, 5, 6]),
                             ('Ministry (7–8)', [7, 8]),
                             ('High School (9–12)', [9, 10, 11, 12]),
-                            ('College (L1–L4)', [13, 14, 15, 16]),
+                            ('College (L1–L5)', [13, 14, 15, 16, 17]),
                           ])
                             ActionChip(
                               backgroundColor: _surface2,
@@ -390,7 +390,7 @@ class _AiScreenState extends State<AiScreen> {
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
-                        children: List.generate(16, (i) {
+                        children: List.generate(17, (i) {
                           final grade = i + 1;
                           final label = grade <= 12 ? 'G$grade' : 'L${grade - 12}';
                           final selected = _selectedGrades.contains(grade);
@@ -875,32 +875,7 @@ class _AiScreenState extends State<AiScreen> {
                           style: const TextStyle(color: _purpleL, fontSize: 11, fontWeight: FontWeight.w600),
                         ),
                       ),
-                    MarkdownBody(
-                      data: m.text,
-                      selectable: true,
-                      styleSheet: MarkdownStyleSheet(
-                        p: const TextStyle(color: _text1, fontSize: 14.5, height: 1.65),
-                        h1: const TextStyle(color: _text1, fontSize: 19, fontWeight: FontWeight.bold),
-                        h2: const TextStyle(color: _purpleL, fontSize: 16.5, fontWeight: FontWeight.bold),
-                        h3: const TextStyle(color: _cyan, fontSize: 15, fontWeight: FontWeight.w600),
-                        strong: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-                        listBullet: const TextStyle(color: _purpleL),
-                        code: const TextStyle(
-                          color: _cyan,
-                          backgroundColor: Color(0xFF0F172A),
-                          fontSize: 13,
-                        ),
-                        codeblockDecoration: BoxDecoration(
-                          color: const Color(0xFF0F172A),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: _border),
-                        ),
-                        blockquoteDecoration: const BoxDecoration(
-                          color: _surface,
-                          border: Border(left: BorderSide(color: _purpleL, width: 3)),
-                        ),
-                      ),
-                    ),
+                    ..._buildAiResponseSegments(m),
                     if (m.pages.isNotEmpty) ...[
                       const SizedBox(height: 10),
                       Wrap(
@@ -908,12 +883,14 @@ class _AiScreenState extends State<AiScreen> {
                         runSpacing: 6,
                         children: m.pages.map((p) {
                           final pg = p['printed_page_number'] ?? p['page_number'];
+                          final g = (p['grade'] as num?)?.toInt() ?? 0;
+                          final gLabel = g >= 13 ? 'L${g - 12}' : 'G$g';
                           return ActionChip(
                             backgroundColor: _surface2,
                             side: const BorderSide(color: _border),
                             avatar: const Icon(Icons.menu_book_rounded, size: 14, color: _purpleL),
                             label: Text(
-                              'G${p['grade']} ${p['subject']} · Pg $pg',
+                              '$gLabel ${p['subject']} · Pg $pg',
                               style: const TextStyle(color: _text1, fontSize: 11),
                             ),
                             onPressed: () => _showPageImage(p),
@@ -1369,6 +1346,206 @@ class _PageImageViewerState extends State<_PageImageViewer> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+extension on _AiScreenState {
+  MarkdownStyleSheet _aiMarkdownStyle() => MarkdownStyleSheet(
+        p: const TextStyle(color: _text1, fontSize: 14.5, height: 1.65),
+        h1: const TextStyle(color: _text1, fontSize: 19, fontWeight: FontWeight.bold),
+        h2: const TextStyle(color: _purpleL, fontSize: 16.5, fontWeight: FontWeight.bold),
+        h3: const TextStyle(color: _cyan, fontSize: 15, fontWeight: FontWeight.w600),
+        strong: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+        listBullet: const TextStyle(color: _purpleL),
+        code: const TextStyle(
+          color: _cyan,
+          backgroundColor: Color(0xFF0F172A),
+          fontSize: 13,
+        ),
+        codeblockDecoration: BoxDecoration(
+          color: const Color(0xFF0F172A),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: _border),
+        ),
+        blockquoteDecoration: const BoxDecoration(
+          color: _surface,
+          border: Border(left: BorderSide(color: _purpleL, width: 3)),
+        ),
+      );
+
+  List<Widget> _buildAiResponseSegments(_Msg m) {
+    final tagRe = RegExp(r'\[\[SOURCE:(\d+)\]\]');
+    final matches = tagRe.allMatches(m.text).toList();
+    final style = _aiMarkdownStyle();
+
+    if (matches.isEmpty || m.pages.isEmpty) {
+      final cleanText = m.text.replaceAll(tagRe, '').trim();
+      final widgets = <Widget>[
+        MarkdownBody(data: cleanText, selectable: true, styleSheet: style),
+      ];
+      // Show up to 3 focused cropped cards even if inline tags were omitted
+      final imgPages = m.pages.where((p) => p['has_image'] == true && p['image_url'] != null).take(3).toList();
+      for (final p in imgPages) {
+        widgets.add(const SizedBox(height: 10));
+        widgets.add(_InlineSourceImageCard(
+          page: p,
+          onOpenFullscreen: () => _showPageImage(p),
+        ));
+      }
+      return widgets;
+    }
+
+    final widgets = <Widget>[];
+    int cursor = 0;
+    for (final match in matches) {
+      final chunk = m.text.substring(cursor, match.start).trim();
+      if (chunk.isNotEmpty) {
+        widgets.add(MarkdownBody(data: chunk, selectable: true, styleSheet: style));
+      }
+      final srcIdx = (int.tryParse(match.group(1) ?? '') ?? 0) - 1;
+      if (srcIdx >= 0 && srcIdx < m.pages.length) {
+        final p = m.pages[srcIdx];
+        if (p['has_image'] == true && p['image_url'] != null) {
+          widgets.add(const SizedBox(height: 8));
+          widgets.add(_InlineSourceImageCard(
+            page: p,
+            onOpenFullscreen: () => _showPageImage(p),
+          ));
+          widgets.add(const SizedBox(height: 8));
+        }
+      }
+      cursor = match.end;
+    }
+    final tail = m.text.substring(cursor).trim();
+    if (tail.isNotEmpty) {
+      widgets.add(MarkdownBody(data: tail, selectable: true, styleSheet: style));
+    }
+    return widgets;
+  }
+}
+
+class _InlineSourceImageCard extends StatefulWidget {
+  final Map<String, dynamic> page;
+  final VoidCallback onOpenFullscreen;
+
+  const _InlineSourceImageCard({
+    required this.page,
+    required this.onOpenFullscreen,
+  });
+
+  @override
+  State<_InlineSourceImageCard> createState() => _InlineSourceImageCardState();
+}
+
+class _InlineSourceImageCardState extends State<_InlineSourceImageCard> {
+  bool _showFullPage = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = (widget.page['grade'] as num?)?.toInt() ?? 0;
+    final gLabel = g >= 13 ? 'College L${g - 12}' : 'Grade $g';
+    final subject = (widget.page['subject'] ?? '').toString();
+    final pg = widget.page['printed_page_number'] ?? widget.page['page_number'];
+    final rawUrl = widget.page['image_url'] as String? ?? '';
+    final url = ApiConfig.resolveMediaUrl(rawUrl) ?? rawUrl;
+
+    final cropTop = ((widget.page['crop_top'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 0.85);
+    final cropBottom = ((widget.page['crop_bottom'] as num?)?.toDouble() ?? 0.72).clamp(cropTop + 0.20, 1.0);
+    final sliceHeight = (cropBottom - cropTop).clamp(0.25, 1.0);
+    // Map [cropTop, cropBottom] vertically into Align(-1..+1)
+    final denom = 1.0 - sliceHeight;
+    final alignY = denom <= 0.001 ? 0.0 : (-1.0 + 2.0 * (cropTop / denom)).clamp(-1.0, 1.0);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: _surface2,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _purple.withValues(alpha: 0.4)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            color: _surface,
+            child: Row(
+              children: [
+                const Icon(Icons.crop_free_rounded, size: 15, color: _purpleL),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '$gLabel · $subject · Pg $pg',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: _text1, fontSize: 11.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                InkWell(
+                  onTap: () => setState(() => _showFullPage = !_showFullPage),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: _showFullPage ? _cyan.withValues(alpha: 0.16) : _purple.withValues(alpha: 0.20),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      _showFullPage ? 'Focused' : 'Full Page',
+                      style: TextStyle(
+                        color: _showFullPage ? _cyan : _purpleL,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                InkWell(
+                  onTap: widget.onOpenFullscreen,
+                  borderRadius: BorderRadius.circular(8),
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(Icons.fullscreen_rounded, size: 17, color: _text2),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          GestureDetector(
+            onTap: widget.onOpenFullscreen,
+            child: Container(
+              color: Colors.white,
+              constraints: BoxConstraints(maxHeight: _showFullPage ? 380 : 220),
+              child: _showFullPage
+                  ? Image.network(
+                      url,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('Image unavailable', style: TextStyle(color: _text2)),
+                      ),
+                    )
+                  : ClipRect(
+                      child: Align(
+                        alignment: Alignment(0.0, alignY),
+                        heightFactor: sliceHeight,
+                        child: Image.network(
+                          url,
+                          width: double.infinity,
+                          fit: BoxFit.fitWidth,
+                          errorBuilder: (_, __, ___) => const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Text('Image unavailable', style: TextStyle(color: _text2)),
+                          ),
+                        ),
+                      ),
+                    ),
+            ),
+          ),
+        ],
       ),
     );
   }
