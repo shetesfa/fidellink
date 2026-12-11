@@ -475,7 +475,7 @@ class TextbookAiController extends Controller
         }
 
         $stmt = $db->prepare(
-            "SELECT page_number, printed_page_number, chapter, content
+            "SELECT page_number, chapter, content
              FROM textbook_pages
              WHERE grade = ? AND subject = ?
              ORDER BY page_number ASC"
@@ -492,10 +492,10 @@ class TextbookAiController extends Controller
             $p = (int) $r['page_number'];
             return [
                 'page_number' => $p,
-                'printed_page_number' => $r['printed_page_number'] ?? $p,
+                'printed_page_number' => ($p >= 12) ? ($p - 11) : $p,
                 'chapter' => $r['chapter'],
                 'content' => $r['content'] ?? '',
-                'image_url' => "/api/ai/textbook/page-image/{$grade}/{$encodedSub}/{$p}",
+                'image_url' => url("/api/ai/textbook/page-image/{$grade}/{$encodedSub}/{$p}"),
             ];
         }, $rows);
 

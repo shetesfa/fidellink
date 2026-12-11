@@ -644,7 +644,32 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
             if (progress == null) return child;
             return const Center(child: CircularProgressIndicator());
           },
-          errorBuilder: (_, __, ___) => _buildTextPane(page),
+          errorBuilder: (_, __, ___) => Column(
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                color: Colors.amber.withValues(alpha: 0.14),
+                child: Row(
+                  children: [
+                    const Icon(Icons.image_not_supported_outlined, size: 16, color: Colors.amber),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Page image could not be loaded — showing extracted text.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() {}),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(child: _buildTextPane(page)),
+            ],
+          ),
         ),
       ),
     );

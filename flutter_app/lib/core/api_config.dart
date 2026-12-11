@@ -135,7 +135,7 @@ class ApiConfig {
       }
       return cleaned;
     }
-    if (cleaned.startsWith('/storage/')) {
+    if (cleaned.startsWith('/storage/') || cleaned.startsWith('/api/')) {
       return '$baseDomain$cleaned';
     }
     if (cleaned.startsWith('storage/')) {
