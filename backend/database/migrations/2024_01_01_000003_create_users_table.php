@@ -11,7 +11,8 @@ return new class extends Migration
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->foreignId('school_id')->nullable()->constrained('schools')->nullOnDelete();
-            $table->foreignId('role_id')->default(2)->constrained('roles');
+            $table->unsignedTinyInteger('role_id')->default(2);
+            $table->foreign('role_id')->references('id')->on('roles');
             $table->string('first_name', 80);
             $table->string('last_name', 80);
             $table->string('username', 60)->unique()->nullable();
