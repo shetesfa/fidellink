@@ -1682,7 +1682,11 @@ PROMPT;
     {
         return array_map(function ($p) {
             $rel = ltrim(str_replace('\\', '/', (string) ($p['image_path'] ?? '')), '/');
-            $hasImg = $rel !== '' && file_exists($this->imagesBasePath . '/' . $rel);
+            // Page images live on GitHub (pageImage redirects there), NOT in
+            // this container, so file_exists() is always false here.
+            // Images uploaded: Grades 1-10 all, Grade 11 Agriculture/Biology/Chemistry.
+            $g = (int) $p['grade'];
+            $hasImg = $rel !== '' && ($g <= 10 || ($g === 11 && in_array((string) $p['subject'], ['Agriculture', 'Biology', 'Chemistry'], true)));
             return [
                 'grade'               => $p['grade'],
                 'subject'             => $p['subject'],
