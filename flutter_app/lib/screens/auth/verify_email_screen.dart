@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/app_widgets.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
 import 'role_picker_screen.dart';
@@ -76,8 +77,9 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(title: const Text('Verify your email')),
-      body: SafeArea(
+      body: GradientBackground(child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -112,7 +114,7 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
             ],
           ),
         ),
-      ),
+      )),
     );
   }
 }

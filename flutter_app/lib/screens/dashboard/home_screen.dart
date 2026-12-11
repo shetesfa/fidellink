@@ -11,6 +11,7 @@ import '../study_rooms/study_rooms_screen.dart';
 import '../books/book_reader_screen.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/offline_banner.dart';
+import '../../core/app_theme.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -54,7 +55,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (isDesktop) {
       return Scaffold(
-        backgroundColor: const Color(0xFF0F172A),
+        backgroundColor: const Color(0xFF0B0F1E),
         body: Column(
           children: [
             const OfflineBanner(),
@@ -68,7 +69,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     labelType: null,
                     minExtendedWidth: 238,
                     minWidth: 76,
-                    backgroundColor: const Color(0xFF1E293B),
+                    backgroundColor: const Color(0xFF151A2E),
                     indicatorColor: const Color(0xFF7C3AED).withValues(alpha: 0.3),
                     unselectedIconTheme: const IconThemeData(color: Color(0xFF9CA3AF)),
                     selectedIconTheme: const IconThemeData(color: Color(0xFFA855F7)),
@@ -84,7 +85,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             width: 48,
                             height: 48,
                             decoration: BoxDecoration(
-                              gradient: const LinearGradient(colors: [Color(0xFF7C3AED), Color(0xFFA855F7)]),
+                              gradient: const LinearGradient(colors: [Color(0xFF4F46E5), Color(0xFFC026D3)]),
                               borderRadius: BorderRadius.circular(16),
                               boxShadow: [BoxShadow(color: const Color(0xFF7C3AED).withValues(alpha: 0.3), blurRadius: 10)],
                             ),
@@ -121,7 +122,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           width: 32,
                           height: 32,
                           decoration: BoxDecoration(
-                            gradient: const LinearGradient(colors: [Color(0xFF7C3AED), Color(0xFFA855F7)]),
+                            gradient: const LinearGradient(colors: [Color(0xFF4F46E5), Color(0xFFC026D3)]),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: const Center(child: Text('🤖', style: TextStyle(fontSize: 16))),
@@ -178,11 +179,24 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.violet.withValues(alpha: 0.16),
+              blurRadius: 28,
+              offset: const Offset(0, -6),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          child: NavigationBar(
         selectedIndex: effectiveMobileIndex,
         onDestinationSelected: (mIdx) => _onDestinationSelected(mobileScreenIndices[mIdx]),
-        backgroundColor: Theme.of(context).colorScheme.surface,
-        indicatorColor: const Color(0xFFEDE9FE),
+        backgroundColor: Colors.transparent,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         height: 70,
         destinations: [
@@ -201,7 +215,7 @@ class _HomeScreenState extends State<HomeScreen> {
               width: 34,
               height: 34,
               decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [Color(0xFF7C3AED), Color(0xFFA855F7)]),
+                gradient: const LinearGradient(colors: [Color(0xFF4F46E5), Color(0xFFC026D3)]),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: const Center(child: Text('🤖', style: TextStyle(fontSize: 16))),
@@ -228,6 +242,8 @@ class _HomeScreenState extends State<HomeScreen> {
             label: l10n.settings,
           ),
         ],
+      ),
+        ),
       ),
     );
   }

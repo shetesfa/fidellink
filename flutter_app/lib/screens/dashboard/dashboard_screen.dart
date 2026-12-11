@@ -16,6 +16,7 @@ import '../meetings/meetings_screen.dart';
 import '../study_rooms/study_rooms_screen.dart';
 import '../books/book_reader_screen.dart';
 import '../exams/past_exams_screen.dart';
+import '../../core/app_theme.dart';
 
 
 // Brand colors matching the web app
@@ -39,7 +40,7 @@ class EduColors {
   static LinearGradient get brandGradient => const LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFF7C3AED), Color(0xFFA855F7), Color(0xFFC084FC)],
+    colors: [Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFFC026D3)],
   );
 }
 
@@ -148,9 +149,13 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
     final emoji = hour < 12 ? '☀️' : hour < 17 ? '👋' : '🌙';
 
     return SliverAppBar(
-      expandedHeight: 140,
+      expandedHeight: 150,
       pinned: true,
       backgroundColor: EduColors.brand600,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
+      ),
+      clipBehavior: Clip.antiAlias,
       flexibleSpace: FlexibleSpaceBar(
         background: Container(
           decoration: BoxDecoration(gradient: EduColors.brandGradient),
@@ -385,9 +390,10 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
       child: Container(
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 8, offset: const Offset(0, 2))],
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: s.color.withValues(alpha: 0.18)),
+          boxShadow: [BoxShadow(color: s.color.withValues(alpha: 0.14), blurRadius: 20, offset: const Offset(0, 8))],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -396,13 +402,13 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
             Container(
               width: 42,
               height: 42,
-              decoration: BoxDecoration(color: s.bg, borderRadius: BorderRadius.circular(10)),
+              decoration: BoxDecoration(gradient: LinearGradient(colors: [s.color.withValues(alpha: 0.22), s.color.withValues(alpha: 0.08)]), borderRadius: BorderRadius.circular(14)),
               child: Icon(s.icon, color: s.color, size: 20),
             ),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(s.value, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: EduColors.textPrimary)),
+                Text(s.value, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Theme.of(context).textTheme.bodyMedium?.color)),
                 Text(s.label, style: const TextStyle(fontSize: 12, color: EduColors.textMuted)),
               ],
             ),
@@ -414,9 +420,9 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
 
   Widget _buildAIBanner() {
     return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      elevation: 3,
-      shadowColor: EduColors.brand600.withValues(alpha: 0.3),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      elevation: 8,
+      shadowColor: EduColors.brand600.withValues(alpha: 0.35),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AiScreen())),
@@ -424,7 +430,7 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             gradient: EduColors.brandGradient,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(22),
           ),
           child: Row(
             children: [
@@ -904,19 +910,21 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 8, offset: const Offset(0, 2))],
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: isDark ? const Color(0xFF2A3154) : const Color(0xFFEDE9FE)),
+        boxShadow: [BoxShadow(color: AppColors.violet.withValues(alpha: 0.09), blurRadius: 24, offset: const Offset(0, 10))],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: EduColors.textPrimary)),
+              Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Theme.of(context).textTheme.bodyMedium?.color)),
               const Spacer(),
               if (trailing != null) trailing!,
             ],

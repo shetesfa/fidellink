@@ -18,7 +18,7 @@ class RolePickerScreen extends StatelessWidget {
           ),
         ),
         child: SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(child: Padding(
             padding: const EdgeInsets.all(28),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -69,6 +69,7 @@ class RolePickerScreen extends StatelessWidget {
                 ),
               ],
             ),
+          ),
           ),
         ),
       ),

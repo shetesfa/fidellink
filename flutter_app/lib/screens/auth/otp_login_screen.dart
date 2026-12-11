@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/app_widgets.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
 import '../dashboard/home_screen.dart';
@@ -89,11 +90,12 @@ class _OtpLoginScreenState extends State<OtpLoginScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
         title: const Text('Log in with OTP Code', style: TextStyle(fontWeight: FontWeight.bold)),
         elevation: 0,
       ),
-      body: SafeArea(
+      body: GradientBackground(child: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -194,7 +196,7 @@ class _OtpLoginScreenState extends State<OtpLoginScreen> {
             ],
           ),
         ),
-      ),
+      )),
     );
   }
 }
