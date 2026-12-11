@@ -51,9 +51,9 @@ class TextbookAiController extends Controller
         $request->validate([
             'question'   => 'required|string|max:1000',
             'grades'     => 'required|array|min:1',
-            'grades.*'   => 'integer|between:1,12',
+            'grades.*'   => 'integer|between:1,16', // 13-16 = College L1-L4
             'subjects'   => 'nullable|array',
-            'subjects.*' => 'nullable|string|max:100',
+            'subjects.*' => 'nullable|string|max:200',
             'language'   => 'nullable|string|in:en,am,om,ti',
             'history'    => 'nullable|array',
         ]);
