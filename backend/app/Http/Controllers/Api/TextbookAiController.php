@@ -473,7 +473,7 @@ class TextbookAiController extends Controller
         }
 
         $stmt = $db->prepare(
-            "SELECT page_number, printed_page_number, chapter, content
+            "SELECT page_number, chapter, content
              FROM textbook_pages
              WHERE grade = ? AND subject = ?
              ORDER BY page_number ASC"
@@ -525,7 +525,7 @@ class TextbookAiController extends Controller
         }
 
         $stmt = $db->prepare(
-            "SELECT grade, subject, page_number, printed_page_number, chapter, content, image_path
+            "SELECT grade, subject, page_number, chapter, content, image_path
              FROM textbook_pages
              WHERE grade = ? AND subject = ? AND page_number = ?
              LIMIT 1"
@@ -536,7 +536,7 @@ class TextbookAiController extends Controller
         if (!$row) {
             // Fallback to LIKE match if exact subject didn't match
             $stmt = $db->prepare(
-                "SELECT grade, subject, page_number, printed_page_number, chapter, content, image_path
+                "SELECT grade, subject, page_number, chapter, content, image_path
                  FROM textbook_pages
                  WHERE grade = ? AND subject LIKE ? AND page_number = ?
                  LIMIT 1"
