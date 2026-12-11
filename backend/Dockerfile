@@ -4,7 +4,7 @@ FROM php:8.2-apache
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git unzip curl libzip-dev libpng-dev libonig-dev libxml2-dev libicu-dev \
     sqlite3 libsqlite3-dev \
- && docker-php-ext-install pdo pdo_sqlite mbstring exif pcntl bcmath gd zip intl \
+ && docker-php-ext-install pdo pdo_sqlite pdo_mysql mbstring exif pcntl bcmath gd zip intl \
  && a2enmod rewrite \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 
