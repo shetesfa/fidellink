@@ -1062,7 +1062,7 @@ class TextbookAiController extends Controller
             $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
             $pagesRef = $this->formatPageRefs($rows);
             foreach ($pagesRef as &$p) {
-                if ($gradeNum > 10) {
+                if ($gradeNum > 12) {
                     $p['has_image'] = false;
                     $p['image_url'] = null;
                 }
@@ -1686,7 +1686,7 @@ PROMPT;
             // this container, so file_exists() is always false here.
             // Images uploaded: Grades 1-10 all, Grade 11 Agriculture/Biology/Chemistry.
             $g = (int) $p['grade'];
-            $hasImg = $rel !== '' && ($g <= 10 || ($g === 11 && in_array((string) $p['subject'], ['Agriculture', 'Biology', 'Chemistry'], true)));
+            $hasImg = $rel !== '' && $g <= 12; // G1-12 images uploaded; College has none
             return [
                 'grade'               => $p['grade'],
                 'subject'             => $p['subject'],
