@@ -17,7 +17,7 @@ php artisan package:discover --ansi || true
 php artisan migrate --force
 php artisan db:seed --force || true
 # Test-deploy helper: verify the seed teacher account (see verify_teacher.php).
-php verify_teacher.php || true
+# verify_teacher removed: Tesfa wants zero seeded users (2026-12-11)
 php artisan storage:link || true
 
 exec apache2-foreground
