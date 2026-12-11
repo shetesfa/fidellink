@@ -30,6 +30,17 @@ EduLink-App.apk
 
 # textbook_ai/data/page_images/
 text books/*
+!text books/grade 1/
+!text books/grade 2/
+!text books/grade 3/
+!text books/grade 4/
+!text books/grade 5/
+!text books/grade 6/
+!text books/grade 7/
+!text books/grade 8/
+!text books/grade 9/
+!text books/grade 10/
+!text books/grade 11/
 !text books/grade 12/
 
 *.gguf
