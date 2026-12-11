@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\BroadcastAuthController;
 use App\Http\Controllers\Api\SearchController;
 use App\Http\Controllers\Api\DeviceTokenController;
 use App\Http\Controllers\Api\TextbookAiController;
+use App\Http\Controllers\Api\PastExamController;
 
 
 // Health check endpoint
@@ -37,10 +38,22 @@ Route::prefix('ai/textbook')->group(function () {
     Route::post('/', [TextbookAiController::class, 'query']);
     Route::post('/query', [TextbookAiController::class, 'query']);
     Route::get('/search', [TextbookAiController::class, 'search']);
+    Route::get('/departments', [TextbookAiController::class, 'departments']);
+    Route::get('/books', [TextbookAiController::class, 'books']);
+    Route::get('/download', [TextbookAiController::class, 'downloadBook']);
+    Route::get('/page', [TextbookAiController::class, 'page']);
     Route::get('/chapters/{grade}/{subject}', [TextbookAiController::class, 'chapters']);
     Route::get('/status', [TextbookAiController::class, 'status']);
 });
 Route::get('/ai/textbook/page-image/{grade}/{subject}/{page}', [TextbookAiController::class, 'pageImage']);
+
+// Public Past Exams Routes (Grade 6, 8, 12)
+Route::prefix('exams')->group(function () {
+    Route::get('/', [PastExamController::class, 'index']);
+    Route::get('/{id}/take', [PastExamController::class, 'take']);
+    Route::get('/{id}/download', [PastExamController::class, 'download']);
+    Route::post('/{id}/submit', [PastExamController::class, 'submit']);
+});
 
 // Grade Pack Offline Routes
 Route::prefix('grade-packs')->group(function () {

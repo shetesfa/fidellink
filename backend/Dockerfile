@@ -22,10 +22,12 @@ COPY . /var/www/html
 # (1.75 GB) stay in GitHub; the API redirects image requests to the raw
 # files there. To refresh the DB after a repo update, redeploy with the
 # build cache cleared (or touch this file).
-RUN mkdir -p /var/www/textbook_ai/data \
+RUN mkdir -p /var/www/textbook_ai/data /var/www/exam/data \
  && curl -fL -o /var/www/textbook_ai/data/textbooks.db \
       https://media.githubusercontent.com/media/shetesfa/fidellink/main/textbook_ai/data/textbooks.db \
- && chown -R www-data:www-data /var/www/textbook_ai
+ && curl -fL -o /var/www/exam/data/exams.db \
+      https://raw.githubusercontent.com/shetesfa/fidellink/main/exam/data/exams.db \
+ && chown -R www-data:www-data /var/www/textbook_ai /var/www/exam
 
 RUN composer require symfony/brevo-mailer:^7.3 symfony/http-client:^7.3 --no-interaction --no-scripts \
  && composer install --no-dev --optimize-autoloader --no-interaction --no-scripts \
