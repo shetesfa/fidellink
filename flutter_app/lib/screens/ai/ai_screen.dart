@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -6,13 +7,18 @@ import '../../core/api_config.dart';
 import '../books/book_reader_screen.dart';
 
 // Modern Gemini / ChatGPT-inspired dark palette
-const _bg       = Color(0xFF0B0F19);
-const _surface  = Color(0xFF131926);
-const _surface2 = Color(0xFF1A2234);
-const _border   = Color(0xFF263047);
+const _bg       = Color(0xFF0B0F1E);
+const _surface  = Color(0xFF151A2E);
+const _surface2 = Color(0xFF1D2340);
+const _border   = Color(0xFF2A3154);
 const _purple   = Color(0xFF7C3AED);
 const _purpleL  = Color(0xFFA78BFA);
 const _cyan     = Color(0xFF38BDF8);
+const _brandGradient = LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  colors: [Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFFC026D3)],
+);
 const _text1    = Color(0xFFF3F4F6);
 const _text2    = Color(0xFF9CA3AF);
 
@@ -252,12 +258,18 @@ class _AiScreenState extends State<AiScreen> {
               .toList() ??
           [];
 
+      final actions = (result['suggested_actions'] as List?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          <String>[];
+
       setState(() {
         _msgs.add(_Msg(
           isAi: true,
           text: responseText,
           provider: provider,
           pages: pages,
+          actions: actions,
         ));
         _loading = false;
       });
@@ -272,6 +284,7 @@ class _AiScreenState extends State<AiScreen> {
         ));
         _loading = false;
       });
+      _scrollDown();
     }
   }
 
@@ -567,6 +580,7 @@ class _AiScreenState extends State<AiScreen> {
                 imageUrl: imgUrl,
                 cropTop: (page['crop_top'] as num?)?.toDouble(),
                 cropBottom: (page['crop_bottom'] as num?)?.toDouble(),
+                cropConfident: page['crop_confident'] == true,
               ),
             ),
           ],
@@ -623,8 +637,8 @@ class _AiScreenState extends State<AiScreen> {
               width: 32,
               height: 32,
               decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [_purple, _cyan]),
-                borderRadius: BorderRadius.circular(10),
+                gradient: _brandGradient,
+                borderRadius: BorderRadius.circular(11),
               ),
               child: const Icon(Icons.auto_awesome, color: Colors.white, size: 17),
             ),
@@ -830,18 +844,24 @@ class _AiScreenState extends State<AiScreen> {
               margin: const EdgeInsets.only(bottom: 18, left: 48),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
-                color: _surface2,
+                gradient: _brandGradient,
                 borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(20),
-                  topRight: Radius.circular(20),
-                  bottomLeft: Radius.circular(20),
+                  topLeft: Radius.circular(22),
+                  topRight: Radius.circular(22),
+                  bottomLeft: Radius.circular(22),
                   bottomRight: Radius.circular(6),
                 ),
-                border: Border.all(color: _border),
+                boxShadow: [
+                  BoxShadow(
+                    color: _purple.withValues(alpha: 0.35),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
               ),
               child: SelectableText(
                 m.text,
-                style: const TextStyle(color: _text1, fontSize: 14.5, height: 1.5),
+                style: const TextStyle(color: Colors.white, fontSize: 14.5, height: 1.5, fontWeight: FontWeight.w500),
               ),
             ),
           );
@@ -857,8 +877,9 @@ class _AiScreenState extends State<AiScreen> {
                 height: 28,
                 margin: const EdgeInsets.only(top: 2),
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(colors: [_purple, _cyan]),
-                  borderRadius: BorderRadius.circular(9),
+                  gradient: _brandGradient,
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: [BoxShadow(color: _purple.withValues(alpha: 0.4), blurRadius: 10)],
                 ),
                 child: const Icon(Icons.auto_awesome, color: Colors.white, size: 15),
               ),
@@ -896,6 +917,26 @@ class _AiScreenState extends State<AiScreen> {
                             onPressed: () => _showPageImage(p),
                           );
                         }).toList(),
+                      ),
+                    ],
+                    if (i == _msgs.length - 1 && m.actions.isNotEmpty && !_loading) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: m.actions.map((a) => InkWell(
+                              borderRadius: BorderRadius.circular(20),
+                              onTap: () => _send(a),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: _purple.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: _purple.withValues(alpha: 0.45)),
+                                ),
+                                child: Text(a, style: const TextStyle(color: _purpleL, fontSize: 12, fontWeight: FontWeight.w700)),
+                              ),
+                            )).toList(),
                       ),
                     ],
                     const SizedBox(height: 8),
@@ -944,13 +985,13 @@ class _AiScreenState extends State<AiScreen> {
         child: Container(
           decoration: BoxDecoration(
             color: _surface,
-            borderRadius: BorderRadius.circular(26),
-            border: Border.all(color: _border, width: 1.2),
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: _purple.withValues(alpha: 0.35), width: 1.2),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.28),
-                blurRadius: 16,
-                offset: const Offset(0, 4),
+                color: _purple.withValues(alpha: 0.22),
+                blurRadius: 28,
+                offset: const Offset(0, 8),
               ),
             ],
           ),
@@ -989,7 +1030,7 @@ class _AiScreenState extends State<AiScreen> {
                       decoration: BoxDecoration(
                         gradient: _loading
                             ? const LinearGradient(colors: [_surface2, _surface2])
-                            : const LinearGradient(colors: [_purple, _cyan]),
+                            : _brandGradient,
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
@@ -1070,6 +1111,7 @@ class _AiScreenState extends State<AiScreen> {
                     imageUrl: imageUrl,
                     cropTop: (page['crop_top'] as num?)?.toDouble(),
                     cropBottom: (page['crop_bottom'] as num?)?.toDouble(),
+                    cropConfident: page['crop_confident'] == true,
                   )
                 : SingleChildScrollView(
                     padding: const EdgeInsets.all(16),
@@ -1205,8 +1247,9 @@ class _Msg {
   final String text;
   final String? provider;
   final List<Map<String, dynamic>> pages;
+  final List<String> actions;
 
-  _Msg({required this.isAi, required this.text, this.provider, this.pages = const []});
+  _Msg({required this.isAi, required this.text, this.provider, this.pages = const [], this.actions = const []});
 }
 
 extension on Iterable<_Msg> {
@@ -1278,10 +1321,12 @@ class _PageImageViewer extends StatefulWidget {
   final String imageUrl;
   final double? cropTop;
   final double? cropBottom;
+  final bool cropConfident;
   const _PageImageViewer({
     required this.imageUrl,
     this.cropTop,
     this.cropBottom,
+    this.cropConfident = false,
   });
 
   @override
@@ -1291,11 +1336,76 @@ class _PageImageViewer extends StatefulWidget {
 class _PageImageViewerState extends State<_PageImageViewer> {
   final TransformationController _controller = TransformationController();
   TapDownDetails? _doubleTapDetails;
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+  Size? _imgSize;
+  Size? _viewport;
+  bool _failed = false;
+  bool _focused = false;
+  bool _initialApplied = false;
+
+  bool get _hasRegion =>
+      widget.cropConfident &&
+      widget.cropTop != null &&
+      widget.cropBottom != null &&
+      (widget.cropBottom! - widget.cropTop!) < 0.95;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_stream == null) _resolveImage();
+  }
+
+  void _resolveImage() {
+    final stream = NetworkImage(widget.imageUrl).resolve(createLocalImageConfiguration(context));
+    final listener = ImageStreamListener(
+      (info, _) {
+        if (!mounted) return;
+        setState(() => _imgSize = Size(info.image.width.toDouble(), info.image.height.toDouble()));
+      },
+      onError: (e, st) {
+        if (mounted) setState(() => _failed = true);
+      },
+    );
+    stream.addListener(listener);
+    _stream = stream;
+    _listener = listener;
+  }
 
   @override
   void dispose() {
+    if (_listener != null) _stream?.removeListener(_listener!);
     _controller.dispose();
     super.dispose();
+  }
+
+  /// Matrix that zooms so the estimated answer region fills the viewport.
+  Matrix4 _regionMatrix(Size vp, Size img) {
+    final base = math.min(vp.width / img.width, vp.height / img.height);
+    final h = img.height * base;
+    final oy = (vp.height - h) / 2;
+    final top = widget.cropTop!.clamp(0.0, 1.0).toDouble();
+    final bottom = widget.cropBottom!.clamp(0.0, 1.0).toDouble();
+    final y0 = oy + top * h;
+    final y1 = oy + bottom * h;
+    final regionH = (y1 - y0).clamp(40.0, vp.height).toDouble();
+    final z = (vp.height / regionH).clamp(1.0, 3.0).toDouble();
+    final tx = vp.width / 2 * (1 - z);
+    final ty = (-z * (y0 - 8)).clamp(vp.height * (1 - z), 0.0).toDouble();
+    return Matrix4.diagonal3Values(z, z, 1.0)..setTranslationRaw(tx, ty, 0);
+  }
+
+  void _toggleFocus() {
+    if (_viewport == null || _imgSize == null) return;
+    setState(() {
+      if (_focused) {
+        _controller.value = Matrix4.identity();
+        _focused = false;
+      } else {
+        _controller.value = _regionMatrix(_viewport!, _imgSize!);
+        _focused = true;
+      }
+    });
   }
 
   void _setScale(double newScale, Offset focalPoint) {
@@ -1317,6 +1427,7 @@ class _PageImageViewerState extends State<_PageImageViewer> {
     final current = _controller.value.getMaxScaleOnAxis();
     if (current > 1.2) {
       _controller.value = Matrix4.identity();
+      setState(() => _focused = false);
     } else {
       _setScale(2.5, _doubleTapDetails!.localPosition);
     }
@@ -1324,29 +1435,91 @@ class _PageImageViewerState extends State<_PageImageViewer> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onDoubleTapDown: (d) => _doubleTapDetails = d,
-      onDoubleTap: _handleDoubleTap,
-      child: InteractiveViewer(
-        transformationController: _controller,
-        minScale: 1.0,
-        maxScale: 5.0,
-        child: Center(
-          child: Image.network(
-            widget.imageUrl,
-            fit: BoxFit.contain,
-            loadingBuilder: (_, child, progress) => progress == null
-                ? child
-                : const Center(child: CircularProgressIndicator(color: _purpleL)),
-            errorBuilder: (_, __, ___) => const Center(
-              child: Text(
-                'Page image not available.',
-                style: TextStyle(color: _text2),
+    if (_failed) {
+      return const Center(
+        child: Text('Page image not available.', style: TextStyle(color: _text2)),
+      );
+    }
+    if (_imgSize == null) {
+      return const Center(child: CircularProgressIndicator(color: _purpleL));
+    }
+
+    return LayoutBuilder(
+      builder: (context, c) {
+        final vp = Size(
+          c.maxWidth.isFinite ? c.maxWidth : MediaQuery.sizeOf(context).width,
+          c.maxHeight.isFinite ? c.maxHeight : MediaQuery.sizeOf(context).height * 0.6,
+        );
+        _viewport = vp;
+
+        // First time only: jump straight to the part of the page with the answer.
+        if (!_initialApplied) {
+          _initialApplied = true;
+          if (_hasRegion) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              _controller.value = _regionMatrix(vp, _imgSize!);
+              setState(() => _focused = true);
+            });
+          }
+        }
+
+        return Stack(
+          children: [
+            GestureDetector(
+              onDoubleTapDown: (d) => _doubleTapDetails = d,
+              onDoubleTap: _handleDoubleTap,
+              child: InteractiveViewer(
+                transformationController: _controller,
+                minScale: 1.0,
+                maxScale: 6.0,
+                child: SizedBox(
+                  width: vp.width,
+                  height: vp.height,
+                  child: Image(
+                    image: NetworkImage(widget.imageUrl),
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => const Center(
+                      child: Text('Page image not available.', style: TextStyle(color: _text2)),
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-      ),
+            if (_hasRegion)
+              Positioned(
+                top: 10,
+                right: 10,
+                child: Material(
+                  color: Colors.black.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(20),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: _toggleFocus,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _focused ? Icons.fit_screen_rounded : Icons.center_focus_strong_rounded,
+                            size: 16,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _focused ? 'Full page' : 'Zoom to answer',
+                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -1451,12 +1624,15 @@ class _InlineSourceImageCardState extends State<_InlineSourceImageCard> {
     final rawUrl = widget.page['image_url'] as String? ?? '';
     final url = ApiConfig.resolveMediaUrl(rawUrl) ?? rawUrl;
 
-    final cropTop = ((widget.page['crop_top'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 0.85);
-    final cropBottom = ((widget.page['crop_bottom'] as num?)?.toDouble() ?? 0.72).clamp(cropTop + 0.20, 1.0);
-    final sliceHeight = (cropBottom - cropTop).clamp(0.25, 1.0);
+    final confident = widget.page['crop_confident'] == true;
+    final cropTop = ((widget.page['crop_top'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 0.85).toDouble();
+    final cropBottom = ((widget.page['crop_bottom'] as num?)?.toDouble() ?? 1.0).clamp(cropTop + 0.20, 1.0).toDouble();
+    final sliceHeight = (cropBottom - cropTop).clamp(0.25, 1.0).toDouble();
     // Map [cropTop, cropBottom] vertically into Align(-1..+1)
     final denom = 1.0 - sliceHeight;
-    final alignY = denom <= 0.001 ? 0.0 : (-1.0 + 2.0 * (cropTop / denom)).clamp(-1.0, 1.0);
+    final alignY = !confident
+        ? -1.0
+        : (denom <= 0.001 ? 0.0 : (-1.0 + 2.0 * (cropTop / denom)).clamp(-1.0, 1.0).toDouble());
 
     return Container(
       decoration: BoxDecoration(
@@ -1518,7 +1694,9 @@ class _InlineSourceImageCardState extends State<_InlineSourceImageCard> {
             onTap: widget.onOpenFullscreen,
             child: Container(
               color: Colors.white,
-              constraints: BoxConstraints(maxHeight: _showFullPage ? 380 : 220),
+              constraints: _showFullPage
+                  ? const BoxConstraints(maxHeight: 420)
+                  : (confident ? null : const BoxConstraints(maxHeight: 300)),
               child: _showFullPage
                   ? Image.network(
                       url,
@@ -1531,11 +1709,17 @@ class _InlineSourceImageCardState extends State<_InlineSourceImageCard> {
                   : ClipRect(
                       child: Align(
                         alignment: Alignment(0.0, alignY),
-                        heightFactor: sliceHeight,
+                        heightFactor: confident ? sliceHeight : 1.0,
                         child: Image.network(
                           url,
                           width: double.infinity,
                           fit: BoxFit.fitWidth,
+                          loadingBuilder: (_, child, progress) => progress == null
+                              ? child
+                              : const SizedBox(
+                                  height: 120,
+                                  child: Center(child: CircularProgressIndicator(color: _purpleL, strokeWidth: 2.5)),
+                                ),
                           errorBuilder: (_, __, ___) => const Padding(
                             padding: EdgeInsets.all(16),
                             child: Text('Image unavailable', style: TextStyle(color: _text2)),

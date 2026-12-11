@@ -83,7 +83,7 @@ class TextbookAiController extends Controller
         }
         if ($questionGrade !== null && $selectedGrade > 0
             && $questionGrade >= 1 && $questionGrade <= 12
-            && $questionGrade !== $selectedGrade) {
+            && !in_array($questionGrade, array_map('intval', $grades), true)) {
             $msg = $language === 'am'
                 ? "⚠️ ይህ ጥያቄ የ{$questionGrade}ኛ ክፍል ነው፣ አንተ ግን **{$selectedGrade}ኛ ክፍል** መርጠሃል።\n\nእባክህ መጀመሪያ ከላይ **G{$questionGrade}** የሚለውን መርጠህ እንደገና ጠይቅ — ከዚያ ትክክለኛውን መልስ ከ{$questionGrade}ኛ ክፍል መጽሐፍ እሰጥሃለሁ።"
                 : "⚠️ This question is for **Grade {$questionGrade}**, but you selected **Grade {$selectedGrade}**.\n\nPlease select **G{$questionGrade}** at the top first, then ask again — I will answer from the Grade {$questionGrade} textbook.";
@@ -114,7 +114,13 @@ class TextbookAiController extends Controller
             foreach ($subjectAliases as $key => $aliases) {
                 if ($key === $selectedSubject) continue;
                 foreach ($aliases as $alias) {
-                    if (mb_strpos($lowerQ, $alias) !== false) {
+                    // Only warn when the student EXPLICITLY names another subject
+                    // ("in chemistry", "physics unit 3"). A passing word such as
+                    // "the history of the cell" must NOT block a Biology answer.
+                    $q = preg_quote($alias, '/');
+                    $explicit = preg_match('/\b(?:in|from|for|of|using)\s+(?:the\s+)?' . $q . '\b(?!\s+of\b)/iu', $lowerQ)
+                        || preg_match('/\b' . $q . '\s+(?:unit|chapter|exercise|textbook|book|page|grade|lesson)\b/iu', $lowerQ);
+                    if ($explicit) {
                         $selName = ucwords($selectedSubject);
                         $qName = ucwords($key);
                         $msg = $language === 'am'
@@ -198,7 +204,7 @@ class TextbookAiController extends Controller
         $suggestedActions = ['Explain more', 'Give 2 examples', 'Quiz me', 'Show textbook page'];
 
         // 3b. Check AI Response Cache first (0 tokens, works offline!)
-        $cacheKey = $this->buildCacheKey($question . ($deepThink ? '|deep' : ''), $grades, $subjects, $language);
+        $cacheKey = $this->buildCacheKey($question . '|topic:' . $resolvedTopic . '|intent:' . $intent . ($deepThink ? '|deep' : ''), $grades, $subjects, $language);
         $cached = $this->getCachedResponse($cacheKey);
         if ($cached !== null) {
             return response()->json([
@@ -633,10 +639,18 @@ class TextbookAiController extends Controller
     private function openDb(): ?\PDO
     {
         if (!file_exists($this->dbPath)) return null;
+        // textbooks.db is stored with Git LFS. If the deploy did not pull the real
+        // file, only a ~130 byte text pointer exists and every query would crash.
+        if (@filesize($this->dbPath) < 4096) {
+            Log::error('TextbookAI: textbooks.db is missing or is an LFS pointer (run git lfs pull).');
+            return null;
+        }
         try {
-            return new \PDO('sqlite:' . $this->dbPath, null, null, [
+            $pdo = new \PDO('sqlite:' . $this->dbPath, null, null, [
                 \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
             ]);
+            $pdo->query("SELECT 1 FROM sqlite_master LIMIT 1"); // fails fast if not a real SQLite file
+            return $pdo;
         } catch (\Exception $e) {
             Log::error('TextbookAI: DB open failed: ' . $e->getMessage());
             return null;
@@ -651,7 +665,7 @@ class TextbookAiController extends Controller
     private function sanitizeFtsQuery(string $query, string $mode = 'or'): string
     {
         // 1. Extract any English terms inside or outside parentheses (e.g. "Osmosis", "Diffusion")
-        preg_match_all('/[a-zA-Z]{3,}/', $query, $latinMatches);
+        preg_match_all('/[a-zA-Z][a-zA-Z0-9]+/', $query, $latinMatches);
         $latinWords = array_unique(array_map('strtolower', $latinMatches[0] ?? []));
 
         // 2. Amharic search term to English textbook keyword mapping
@@ -707,7 +721,9 @@ class TextbookAiController extends Controller
         $stopWords = ['a', 'an', 'and', 'are', 'about', 'by', 'do', 'does',
             'explain', 'for', 'help', 'how', 'i', 'in', 'is', 'it', 'me',
             'of', 'on', 'please', 'tell', 'that', 'the', 'this', 'to', 'was',
-            'what', 'when', 'where', 'which', 'with', 'would', 'you'];
+            'what', 'when', 'where', 'which', 'with', 'would', 'you',
+            'at', 'be', 'as', 'or', 'my', 'we', 'us', 'if', 'so', 'can', 'give', 'show',
+            'some', 'more', 'why', 'does', 'did', 'has', 'have', 'from', 'into'];
 
         $filteredWords = array_filter($allKeywords, fn($w) => !in_array(strtolower($w), $stopWords, true));
 
@@ -843,12 +859,20 @@ class TextbookAiController extends Controller
                 $exactParams[] = "%Exercise {$exNum}%";
             }
 
-            $exactSql .= " ORDER BY tp.page_number ASC LIMIT 3";
+            $exactSql .= " ORDER BY tp.page_number ASC LIMIT 12";
 
             try {
                 $stmt = $db->prepare($exactSql);
                 $stmt->execute($exactParams);
                 $exactResults = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+                // LIKE '%Unit 1%' also matches Unit 10-19 and 'Exercise 1.2' matches 1.20 —
+                // keep only exact numbers.
+                $exactResults = array_values(array_filter($exactResults, function ($r) use ($unitNum, $exNum) {
+                    $hay = ($r['chapter'] ?? '') . "\n" . ($r['content_preview'] ?? '');
+                    if ($unitNum && !preg_match('/\bUnit\s*' . preg_quote($unitNum, '/') . '(?!\d)/i', $hay)) return false;
+                    if ($exNum && !preg_match('/\bExercise\s*' . preg_quote(rtrim($exNum, '.'), '/') . '(?![\d])/i', $hay)) return false;
+                    return true;
+                }));
                 if (!empty($exactResults)) {
                     return $this->expandAdjacentPages($db, $exactResults, 4);
                 }
@@ -1572,44 +1596,54 @@ class TextbookAiController extends Controller
         return 'new_topic';
     }
 
+    /**
+     * Extract the real topic words from a message (removes question/intent filler).
+     * Returns '' when the message is a pure follow-up like "explain more" / "quiz me".
+     */
+    private function extractTopic(string $text): string
+    {
+        $t = preg_replace('/\b(unit|chapter|exercise|example)\s*\d+(\.\d+)*/i', ' ', $text);
+        $filler = 'what|whats|is|are|was|were|the|a|an|of|on|in|to|for|about|me|my|i|you|please|pls|'
+            . 'define|definition|meaning|explain|explanation|tell|more|details?|detail|deeper|deep|expand|'
+            . 'give|show|some|two|three|four|five|\d+|example|examples|instance|sample|quiz|test|practice|questions?|'
+            . 'short|notes?|summary|summarize|summarise|brief|formula|formulas|compare|difference|between|'
+            . 'why|does|do|did|how|reason|page|view|display|think|step|by|in|depth|and|it|this|that|these|those|'
+            . 'again|also|can|could|would|want|need|help|with|from|textbook|book|grade|think|verify|every|detail|thorough|structured|'
+            . 'ምሳሌ|ስጠኝ|ስጠኝ|አብራራ|አስረዳኝ|ተጨማሪ|ፈትነኝ|ማስታወሻ|አጠቃልል|ማጠቃለያ|ቀመር|ትርጉም|ልዩነት|ለምን|እባክህ|እባክሽ|ምንድን|ነው|ንገረኝ|አሳየኝ|ገጽ';
+        $t = preg_replace('/\b(?:' . $filler . ')\b/iu', ' ', $t);
+        $t = preg_replace('/[^\p{L}\p{N}\s]/u', ' ', $t);
+        $t = trim(preg_replace('/\s+/u', ' ', $t));
+        // Needs at least one real word (2+ chars)
+        return preg_match('/[\p{L}\p{N}]{2,}/u', $t) ? $t : '';
+    }
+
     private function resolveContext(string $question, array $history, string $intent): array
     {
-        $resolvedTopic = '';
+        // 1) Topic written in THIS question always wins over chat history.
+        $ownTopic = $this->extractTopic($question);
 
+        // 2) Otherwise this is a follow-up ("explain more", "quiz me"): use the most
+        //    recent earlier USER message that carried a real topic.
+        $historyTopic = '';
         for ($i = count($history) - 1; $i >= 0; $i--) {
-            $msg = $history[$i];
-            if (($msg['role'] ?? '') === 'user') {
-                $userText = trim($msg['content'] ?? '');
-                $userIntent = $this->detectIntent($userText);
-                if ($userIntent === 'new_topic') {
-                    $clean = preg_replace('/^(what\s+is|define|explain|tell\s+me\s+about|how\s+does|who\s+is)\s+/i', '', $userText);
-                    $resolvedTopic = trim($clean, ' ?.');
-                    if (!empty($resolvedTopic)) {
-                        break;
-                    }
-                }
-            }
+            $msg = $history[$i] ?? [];
+            if (($msg['role'] ?? '') !== 'user') continue;
+            $userText = trim((string) ($msg['content'] ?? ''));
+            if ($userText === '' || strcasecmp($userText, trim($question)) === 0) continue; // skip the current question
+            $topic = $this->extractTopic($userText);
+            if ($topic !== '') { $historyTopic = $topic; break; }
         }
 
-        if ($intent === 'new_topic') {
-            $searchQuery = $question;
-        } elseif (in_array($intent, ['short_note', 'definition', 'formula', 'compare', 'summarize'], true)) {
-            // "Give me a short note on the cell" -> search "cell"
-            $topic = preg_replace('/(?i)\b(give|me|a|an|the|short|note|notes|on|about|define|definition|meaning|of|what|is|formula|for|difference|between|and|compare|comparing|summarize|summary|please)\b/', ' ', $question);
-            $topic = trim(preg_replace('/\s+/', ' ', $topic), " ?.፣");
-            $searchQuery = $topic !== '' ? $topic : $question;
-            if ($resolvedTopic === '') {
-                $resolvedTopic = $searchQuery;
+        $resolvedTopic = $ownTopic !== '' ? $ownTopic : $historyTopic;
+
+        if ($ownTopic !== '') {
+            // Keep unit/exercise numbers in the search text so exact lookups still work.
+            $searchQuery = $intent === 'new_topic' ? $question : trim($question . ' ' . $ownTopic);
+            if (in_array($intent, ['short_note', 'definition', 'formula', 'compare', 'summarize'], true)) {
+                $searchQuery = $ownTopic;
             }
         } else {
-            $keywords = [];
-            if (!empty($resolvedTopic)) {
-                $keywords[] = $resolvedTopic;
-            }
-            if (preg_match('/sunlight|light|energy|water|carbon|chlorophyll|plant|cell/i', $question, $m)) {
-                $keywords[] = $m[0];
-            }
-            $searchQuery = !empty($keywords) ? implode(' ', array_unique($keywords)) : ($resolvedTopic ?: $question);
+            $searchQuery = $historyTopic !== '' ? $historyTopic : $question;
         }
 
         return [
@@ -1727,74 +1761,107 @@ PROMPT;
         }
     }
 
+    /**
+     * Estimate which vertical slice of the page image holds the answer.
+     * We do not store word coordinates, so we use the FULL page text and the
+     * character offset of the best matching line (much closer to the real
+     * vertical position than a line index on a truncated preview).
+     * Returns [top, bottom, confident]. Not confident => show the full page.
+     */
     private function computeSmartCrop(string $content, string $question, string $resolvedTopic): array
     {
-        $lines = preg_split('/\r?\n/', trim($content));
-        $total = count($lines);
-        if ($total <= 3) {
-            return [0.0, 1.0];
+        $content = trim($content);
+        $total = mb_strlen($content);
+        if ($total < 250) {
+            return [0.0, 1.0, false];
         }
 
         $needles = [];
-        if (preg_match('/\b(example|exercise|question|q|unit|chapter)\s*#?\s*(\d+(?:\.\d+)?)/i', $question, $m)) {
-            $needles[] = strtolower($m[1] . ' ' . $m[2]);
-            $needles[] = strtolower($m[2] . '.');
+        $numbered = null;
+        if (preg_match('/\b(example|exercise|question|unit|chapter)\s*#?\s*(\d+(?:\.\d+)*)/i', $question, $m)) {
+            $numbered = mb_strtolower($m[1] . ' ' . $m[2]);
         }
-        $rawTerms = preg_split('/\s+/', strtolower(trim($resolvedTopic . ' ' . $question)));
-        foreach ($rawTerms as $w) {
-            $w = preg_replace('/[^a-z0-9\p{Ethiopic}]/u', '', $w);
-            if (mb_strlen($w) >= 4 && !in_array($w, ['what', 'which', 'explain', 'define', 'definition', 'about', 'from', 'with', 'give', 'example', 'question'], true)) {
-                $needles[] = $w;
+        $stop = ['what','which','explain','define','definition','about','from','with','give','example','examples','question','questions',
+                 'textbook','page','show','more','please','tell','does','this','that','have','between','difference',
+                 'is','of','in','on','to','me','my','it','an','as','at','be','by','do','if','or','so','we','us','are','the','and','for'];
+        $words = preg_split('/\s+/u', mb_strtolower(trim($resolvedTopic . ' ' . $question)));
+        foreach ($words as $w) {
+            $w = preg_replace('/[^\p{L}\p{N}]/u', '', $w);
+            if (mb_strlen($w) >= 2 && !in_array($w, $stop, true)) {
+                $needles[$w] = true;
             }
         }
+        $needles = array_keys($needles);
 
-        $matchIdx = null;
-        $bestHits = 0;
-        // Prioritize exact numbered item match first (e.g. "Example 2", "Exercise 1.3", "5.")
-        if (!empty($needles) && preg_match('/^(example|exercise|question|q|unit|chapter|\d+\.)/i', $needles[0])) {
-            foreach ($lines as $idx => $line) {
-                if (mb_stripos($line, $needles[0]) !== false) {
-                    $matchIdx = $idx;
-                    $bestHits = 99;
-                    break;
+        $lines = preg_split('/\r?\n/', $content);
+        $offset = 0;
+        $bestIdx = null;
+        $bestScore = 0;
+        $bestOffset = 0;
+        foreach ($lines as $idx => $line) {
+            $lineLower = mb_strtolower($line);
+            $len = mb_strlen($line) + 1;
+            $score = 0;
+            if ($numbered !== null && preg_match('/' . preg_quote($numbered, '/') . '(?!\d)/iu', $lineLower)) {
+                $score += 50;
+            }
+            foreach ($needles as $n) {
+                if (mb_strpos($lineLower, $n) !== false) {
+                    $score += 2;
+                    // Headings / definitions (short lines) are the best anchor
+                    if (mb_strlen($line) <= 90) $score += 1;
                 }
             }
-        }
-        if ($matchIdx === null && !empty($needles)) {
-            foreach ($lines as $idx => $line) {
-                $hits = 0;
-                foreach ($needles as $needle) {
-                    if (mb_stripos($line, $needle) !== false) {
-                        $hits++;
-                    }
-                }
-                if ($hits > $bestHits) {
-                    $bestHits = $hits;
-                    $matchIdx = $idx;
-                }
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $bestIdx = $idx;
+                $bestOffset = $offset;
             }
+            $offset += $len;
         }
 
-        if ($matchIdx === null) {
-            return [0.0, 0.72];
+        if ($bestIdx === null || $bestScore < 2) {
+            return [0.0, 1.0, false];
         }
 
-        $ratio = $matchIdx / max(1, $total);
-        $top = max(0.0, round($ratio - 0.10, 2));
-        $bottom = min(1.0, round(max($top + 0.44, $ratio + 0.36), 2));
-        if ($bottom - $top < 0.35) {
-            $top = max(0.0, round($bottom - 0.40, 2));
+        $center = $bestOffset / max(1, $total);
+        $top = max(0.0, round($center - 0.10, 2));
+        $bottom = min(1.0, round($center + 0.38, 2));
+        if ($bottom - $top < 0.45) {
+            $top = max(0.0, round($bottom - 0.45, 2));
         }
-        return [$top, $bottom];
+        return [$top, $bottom, true];
     }
 
     private function formatPageRefs(array $pages, string $question = '', string $resolvedTopic = ''): array
     {
+        $db = $this->openDb();
+        $fullStmt = $db
+            ? $db->prepare("SELECT content FROM textbook_pages WHERE grade = ? AND subject = ? AND page_number = ? LIMIT 1")
+            : null;
+
         $out = [];
         foreach (array_values($pages) as $idx => $p) {
             $rel = ltrim(str_replace('\\', '/', (string) ($p['image_path'] ?? '')), '/');
-            $hasImg = $rel !== '' && file_exists($this->imagesBasePath . '/' . $rel);
-            [$cropTop, $cropBottom] = $this->computeSmartCrop((string) ($p['content_preview'] ?? ''), $question, $resolvedTopic);
+
+            // Hosted servers (Render) do not hold the 1.75 GB image folder locally.
+            // The page-image endpoint redirects to the repo copy, so a page that is
+            // indexed ALWAYS has an image URL; never hide the book page just because
+            // the file is missing on this machine.
+            $hasImg = true;
+
+            $full = (string) ($p['content_preview'] ?? '');
+            if ($fullStmt) {
+                try {
+                    $fullStmt->execute([$p['grade'], $p['subject'], $p['page_number']]);
+                    $row = $fullStmt->fetch(\PDO::FETCH_ASSOC);
+                    if ($row && isset($row['content'])) $full = (string) $row['content'];
+                } catch (\Exception $e) {
+                    // keep preview
+                }
+            }
+            [$cropTop, $cropBottom, $confident] = $this->computeSmartCrop($full, $question, $resolvedTopic);
+
             $out[] = [
                 'source_id'           => $idx + 1,
                 'grade'               => $p['grade'],
@@ -1805,10 +1872,9 @@ PROMPT;
                 'preview'             => $p['content_preview'],
                 'crop_top'            => $cropTop,
                 'crop_bottom'         => $cropBottom,
+                'crop_confident'      => $confident,
                 'has_image'           => $hasImg,
-                'image_url'           => $hasImg
-                    ? url('/api/ai/textbook/page-image/' . $p['grade'] . '/' . rawurlencode((string) $p['subject']) . '/' . $p['page_number'])
-                    : null,
+                'image_url'           => url('/api/ai/textbook/page-image/' . $p['grade'] . '/' . rawurlencode((string) $p['subject']) . '/' . $p['page_number']),
             ];
         }
         return $out;

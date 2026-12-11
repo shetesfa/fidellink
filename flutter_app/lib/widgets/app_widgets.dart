@@ -178,7 +178,7 @@ class FadeSlideIn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ms = 450 + (index.clamp(0, 8) * 70);
+    final ms = 450 + (index.clamp(0, 8) * 70).toInt();
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
       duration: Duration(milliseconds: ms),
