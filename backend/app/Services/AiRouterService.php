@@ -125,7 +125,7 @@ class AiRouterService
         foreach ($candidates as $candidateModel) {
             $payload = [
                 'contents' => $contents,
-                'generationConfig' => ['temperature' => 0.4, 'maxOutputTokens' => 1536],
+                'generationConfig' => ['temperature' => 0.4, 'maxOutputTokens' => 2048],
             ];
             if (!str_starts_with($candidateModel, 'gemma-')) {
                 $payload['system_instruction'] = ['parts' => [['text' => $system]]];
@@ -133,22 +133,28 @@ class AiRouterService
                 $payload['contents'][0]['parts'][0]['text'] = $system . "\n\n" . $payload['contents'][0]['parts'][0]['text'];
             }
 
-            $response = Http::withHeaders([
-                'X-goog-api-key' => $key,
-                'Content-Type' => 'application/json',
-            ])->timeout(12)->post(
-                "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent",
-                $payload
-            );
+            try {
+                // 12s was too short for long textbook prompts. 28s, and a timeout on
+                // one model no longer stops the next model from being tried.
+                $response = Http::withHeaders([
+                    'X-goog-api-key' => $key,
+                    'Content-Type' => 'application/json',
+                ])->timeout(28)->post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent",
+                    $payload
+                );
 
-            if ($response->successful()) {
-                $data = $response->json();
-                $text = $data['candidates'][0]['content']['parts'][0]['text'] ?? null;
-                if (!empty($text)) {
-                    return $text;
+                if ($response->successful()) {
+                    $data = $response->json();
+                    $text = $data['candidates'][0]['content']['parts'][0]['text'] ?? null;
+                    if (!empty($text)) {
+                        return $text;
+                    }
+                } else {
+                    Log::warning("Gemini API ({$candidateModel}) error ({$response->status()}): " . $response->body());
                 }
-            } else {
-                Log::warning("Gemini API ({$candidateModel}) error ({$response->status()}): " . $response->body());
+            } catch (\Exception $e) {
+                Log::warning("Gemini API ({$candidateModel}) exception: " . $e->getMessage());
             }
         }
 
