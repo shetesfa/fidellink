@@ -72,7 +72,7 @@ trait PhotoHelp
         }
         $keywords = trim((string) ($parsed['keywords'] ?? '')) ?: $question;
         $topic    = trim((string) ($parsed['topic'] ?? '')) ?: $keywords;
-        Log::info('PhotoHelp read seconds: ' . round(microtime(true) - $started, 1));
+        Log::warning('PhotoHelp read seconds: ' . round(microtime(true) - $started, 1));
 
         // Gather several candidate pages; step 2 lets the AI pick the ones that really teach the idea.
         $pages = [];
@@ -141,6 +141,20 @@ trait PhotoHelp
 
         if ($step === 2) {
             [$text, $session['pages']] = $this->pickPages($text, $session['pages']);
+
+            // Not in this grade's book? The idea is often taught a year or two earlier or later.
+            if (empty($session['pages'])) {
+                $other = $this->otherGradePages($session);
+                if (!empty($other)) {
+                    $retry = $this->ladderText(['pages' => $other] + $session, 2);
+                    if ($retry !== null) {
+                        [$retryText, $chosen] = $this->pickPages($retry, $other);
+                        if (!empty($chosen)) {
+                            [$text, $session['pages']] = [$retryText, $chosen];
+                        }
+                    }
+                }
+            }
         }
 
         $session['said'][$step] = $text;
@@ -160,17 +174,17 @@ trait PhotoHelp
         foreach ($s['pages'] as $i => $p) {
             $printed = $this->printedPageFor($p, (string) ($p['content_preview'] ?? ''));
             $label   = $printed !== null ? "book page {$printed}" : 'page number unknown';
-            $source .= '[P' . ($i + 1) . ", {$label}]\n" . mb_substr((string) ($p['content_preview'] ?? ''), 0, 2000) . "\n\n";
+            $source .= '[P' . ($i + 1) . ", Grade {$p['grade']}, {$label}]\n" . mb_substr((string) ($p['content_preview'] ?? ''), 0, 2000) . "\n\n";
         }
 
         $task = match ($step) {
             1 => "Give ONE small hint (at most 2 sentences) about which idea or method to use. Do not solve any part, do not name the correct choice, do not state the final answer or the direction of the result.",
             2 => ($source === ''
                 ? "Say honestly that no matching textbook page was found. Then explain the needed idea in general, in at most 4 sentences, without solving this question."
-                : "Explain the idea the student needs using the textbook text below, and say which book page to read (only a page number shown below). Use only the pages that really teach this idea and ignore the others. Keep the method from your first hint; if the book shows a different method, say clearly that it is another way to do the same thing. If no page teaches the idea, say so. Do not solve this question and do not state its answer. Never write the labels P1, P2 in your explanation.")
+                : "Explain the idea the student needs using the textbook text below, and say which book page to read (only a page number shown below). Use only the pages that really teach this idea and ignore the others. Keep the method from your first hint; if the book shows a different method, say clearly that it is another way to do the same thing. If a page is from a different grade than the student's, say clearly which grade's book it is. If no page teaches the idea, say so. Do not solve this question and do not state its answer. Never write the labels P1, P2 in your explanation.")
                 . " End with one last line exactly like 'USED: 1,3' listing the P numbers you used, or 'USED: none'.",
             3 => "Make a SIMILAR question that tests exactly the same concept ({$s['topic']}) and is solved by the same method. Change only the numbers, substance or everyday example. Do not move to a neighbouring topic. Solve it step by step. Do not solve the student's own question.",
-            default => "First say what is right and what is wrong in the student's attempt, naming the first wrong line or idea. Then solve the question step by step, with the method used in your earlier messages, and give the final answer.",
+            default => "First say what is right and what is wrong in the student's attempt, naming the first wrong line or idea. Then solve the question step by step, with the method used in your earlier messages, and give the final answer. State the final answer once; never correct yourself in the middle of a sentence.",
         };
 
         $language = $s['language'] === 'am'
@@ -198,15 +212,44 @@ trait PhotoHelp
             $text = (string) $result['response'];
             if (!preg_match($this->strayLetters(), $text)) break;
         }
-        Log::info("PhotoHelp step {$step} seconds: " . round(microtime(true) - $started, 1));
+        Log::warning("PhotoHelp step {$step} seconds: " . round(microtime(true) - $started, 1));
 
         return $text === null ? null : (string) preg_replace($this->strayLetters(), '', $text);
     }
 
-    /** Scripts that never belong in these answers. Single Greek letters (Δ, π) are allowed. */
+    /**
+     * Anything outside Ethiopic, Latin, short Greek and shared symbols is model noise
+     * (other alphabets and the "unknown character" mark).
+     */
     private function strayLetters(): string
     {
-        return '/[\p{Hebrew}\p{Arabic}\p{Khmer}\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Cyrillic}\p{Thai}\p{Devanagari}]+|\p{Greek}{3,}/u';
+        return '/[^\p{Latin}\p{Ethiopic}\p{Greek}\p{Common}\p{Inherited}]+|\x{FFFD}+|\p{Greek}{3,}/u';
+    }
+
+    /** Best candidate page from each nearby grade, closest and earlier grades first. */
+    private function otherGradePages(array $s): array
+    {
+        $pages = [];
+        foreach ([-1, 1, -2, 2, -3, 3] as $offset) {
+            $grade = $s['grade'] + $offset;
+            if ($grade < 1 || $grade > 12) continue;
+
+            // Below grade 9 the sciences share one General Science book.
+            $subject = $grade <= 8 && in_array($s['subject'], ['Biology', 'Chemistry', 'Physics'], true)
+                ? 'General Science'
+                : $s['subject'];
+
+            foreach ([[$s['topic'], 'phrase'], [$s['topic'], 'and'], [$s['keywords'], 'and']] as [$term, $mode]) {
+                $found = $this->searchTextbook($term, [$grade], [$subject], 'new_topic', '', $mode);
+                if (!empty($found)) {
+                    $pages[] = $found[0];
+                    break;
+                }
+            }
+            if (count($pages) >= 4) break;
+        }
+
+        return $pages;
     }
 
     /** Read the "USED: 1,3" line: show only pages the AI actually relied on. */
