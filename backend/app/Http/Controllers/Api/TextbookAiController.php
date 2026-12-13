@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\File;
 class TextbookAiController extends Controller
 {
     use Concerns\PhotoHelp;
+    use Concerns\RootFinder;
 
     // ── Config ──────────────────────────────────────────────────────────────
     private string $dbPath;

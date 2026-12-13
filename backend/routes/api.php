@@ -43,6 +43,15 @@ Route::prefix('ai/textbook')->group(function () {
         ->middleware(['auth:sanctum', 'active.user', 'throttle:6,1,photo', 'throttle:40,1440,photo-day']);
     Route::post('/photo/next', [TextbookAiController::class, 'photoNext'])
         ->middleware(['auth:sanctum', 'active.user', 'throttle:20,1,photo-next']);
+
+    // Root-gap finder, knowledge tree and spaced review.
+    Route::prefix('learn')->middleware(['auth:sanctum', 'active.user', 'throttle:30,1,learn'])->group(function () {
+        Route::post('/root', [TextbookAiController::class, 'rootStart']);
+        Route::post('/root/answer', [TextbookAiController::class, 'rootAnswer']);
+        Route::get('/gaps', [TextbookAiController::class, 'gaps']);
+        Route::post('/gaps/{gap}/review', [TextbookAiController::class, 'gapReview'])->whereNumber('gap');
+        Route::post('/gaps/{gap}/answer', [TextbookAiController::class, 'gapAnswer'])->whereNumber('gap');
+    });
     Route::get('/departments', [TextbookAiController::class, 'departments']);
     Route::get('/books', [TextbookAiController::class, 'books']);
     Route::get('/download', [TextbookAiController::class, 'downloadBook']);
