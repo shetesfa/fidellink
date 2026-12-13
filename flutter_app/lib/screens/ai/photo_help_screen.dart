@@ -4,6 +4,8 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/api_client.dart';
+import 'knowledge_tree_screen.dart';
+import 'root_check_screen.dart';
 
 /// Take a photo of a question, then climb the hint ladder:
 /// hint -> textbook page -> similar example -> full solution.
@@ -157,7 +159,14 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
   Widget build(BuildContext context) {
     final canContinue = _sessionId != null && _steps.length < 4;
     return Scaffold(
-      appBar: AppBar(title: const Text('ፎቶ አንስተህ ጠይቅ')),
+      appBar: AppBar(title: const Text('ፎቶ አንስተህ ጠይቅ'), actions: [
+        IconButton(
+          icon: const Icon(Icons.park),
+          tooltip: 'የእውቀት ዛፌ',
+          onPressed: () => Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => const KnowledgeTreeScreen())),
+        ),
+      ]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -203,6 +212,16 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
             ),
           if (_loading)
             const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+          if (_sessionId != null && !_loading)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: OutlinedButton.icon(
+                onPressed: () => Navigator.of(context)
+                    .push(MaterialPageRoute(builder: (_) => RootCheckScreen(sessionId: _sessionId!))),
+                icon: const Icon(Icons.search),
+                label: const Text('አልገባኝም፤ ሥሩን ፈልግ'),
+              ),
+            ),
           if (canContinue && !_loading) ...[
             if (_steps.length == 3)
               Padding(
