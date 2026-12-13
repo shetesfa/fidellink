@@ -13,11 +13,20 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Behind Render + Cloudflare the app only sees the internal port
+        // (10000) unless it trusts the proxy headers — without this, /api/
+        // redirects to http://fidellink-api.onrender.com:10000/api.
+        $middleware->trustProxies(at: '*');
+
         $middleware->api(prepend: [
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class,
         ]);
 
         $middleware->throttleApi('120,1');
+
+        // API guests get a JSON 401, not a redirect to a web login page
+        // (there is no 'login' route, so the default redirect 500s).
+        $middleware->redirectGuestsTo(fn ($request) => $request->is('api/*') ? null : route('login'));
 
         $middleware->alias([
             'active.user' => \App\Http\Middleware\EnsureUserIsActive::class,
@@ -29,4 +38,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(function ($request, \Throwable $e) {
             return $request->is('api/*') || $request->expectsJson();
         });
-    })->create();
+    })
+    ->withProviders([
+        // Registers the Brevo HTTPS mail transport (Mail::extend('brevo')).
+        \App\Providers\AppServiceProvider::class,
+    ])->create();
