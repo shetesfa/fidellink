@@ -22,6 +22,14 @@ jobs:
         with:
           php-version: '8.3'
           extensions: mbstring, pdo_sqlite
+      # app.php references this provider but it is not in the repository yet.
+      - name: Add an empty AppServiceProvider if it is missing
+        working-directory: backend
+        run: |
+          if [ ! -f app/Providers/AppServiceProvider.php ]; then
+            mkdir -p app/Providers
+            printf '<?php\n\nnamespace App\\Providers;\n\nuse Illuminate\\Support\\ServiceProvider;\n\nclass AppServiceProvider extends ServiceProvider {}\n' > app/Providers/AppServiceProvider.php
+          fi
       - name: Install dependencies
         working-directory: backend
         run: composer install --no-interaction --prefer-dist
