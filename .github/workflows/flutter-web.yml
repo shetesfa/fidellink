@@ -29,7 +29,7 @@ jobs:
         working-directory: flutter_app
         run: |
           cat > .env <<'EOF'
-          API_BASE_URL=https://fidellink-api.onrender.com/api
+          API_BASE_URL=https://tesfa.alwaysdata.net/fidellink/api
           REVERB_HOST=fidellink-api.onrender.com
           REVERB_PORT=443
           REVERB_USE_TLS=true
