@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\AiRouterService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\File;
@@ -30,6 +31,8 @@ class TextbookAiController extends Controller
     private string $ollamaModel;
     private string $imagesBasePath;
     private AiRouterService $aiRouter;
+    private bool $exactMatched = false;
+    private ?array $offsetMap = null;
 
     public function __construct(AiRouterService $aiRouter)
     {
@@ -147,8 +150,90 @@ class TextbookAiController extends Controller
         $searchQuery   = $context['search_query'];
         $resolvedTopic = $context['resolved_topic'];
 
+        // 2b. TUTOR MODE: "explain page 12", "I did not understand this part", "quiz me on this page".
+        $lastPages = $this->sanitizeLastPages($request->input('last_pages', []));
+        // Pages remembered from an earlier answer only count if they still match the current selection.
+        $lastPages = array_values(array_filter($lastPages, function ($lp) use ($grades, $subjects) {
+            return in_array($lp['grade'], array_map('intval', (array) $grades), true)
+                && (empty($subjects[0]) || strcasecmp($lp['subject'], (string) $subjects[0]) === 0);
+        }));
+        $tutor = $this->detectTutorMode($question, $history, $lastPages);
+        $presetPages = null;
+        $focusPhrase = '';
+        $forceFull = false;
+        $tutorActions = null;
+
+        if ($tutor['mode'] === 'page_explain') {
+            $subj = trim((string) ($subjects[0] ?? ''));
+            if ($subj === '') $subj = $this->inferSubjectFromQuestion($question, $grades);
+            if ($subj === '') {
+                $msg = $language === 'am'
+                    ? "የትኛው የትምህርት ዓይነት **ገጽ {$tutor['start']}** እንደሆነ ንገረኝ። እባክህ ከላይ የትምህርት ዓይነቱን (ለምሳሌ Biology) መርጠህ እንደገና ላክ።"
+                    : "Which subject is **page {$tutor['start']}** from? Please choose the subject at the top (for example Biology), then send your message again.";
+                return response()->json([
+                    'success' => true, 'response' => $msg, 'provider' => 'ፊደልሊንክ AI',
+                    'pages' => [], 'grades' => $grades, 'suggested_actions' => [],
+                ]);
+            }
+            $fetched = $this->fetchPrintedPages($grades, $subj, $tutor['start'], $tutor['end']);
+            if (empty($fetched['pages'])) {
+                $gl = (int) ($grades[0] ?? 0);
+                $max = $fetched['maxPrinted'];
+                $range = $max ? ($language === 'am' ? " ይህ መጽሐፍ ከገጽ 1 እስከ {$max} ያለው ነው።" : " This book has pages 1 to {$max}.") : '';
+                $msg = $language === 'am'
+                    ? "በ{$gl}ኛ ክፍል {$subj} መጽሐፍ ውስጥ **ገጽ {$tutor['start']}** አላገኘሁም።{$range}"
+                    : "I could not find **page {$tutor['start']}** in the Grade {$gl} {$subj} book.{$range} Check the page number, grade and subject, then try again.";
+                return response()->json([
+                    'success' => true, 'response' => $msg, 'provider' => 'ፊደልሊንክ AI',
+                    'pages' => [], 'grades' => $grades, 'suggested_actions' => [],
+                ]);
+            }
+            $presetPages = $fetched['pages'];
+            $intent = 'page_explain';
+            $forceFull = true;
+            $resolvedTopic = "page {$tutor['start']} of {$subj}";
+            $nextPage = $tutor['end'] + 1;
+            $tutorActions = ['I did not understand this part', 'Give an example', 'Quiz me on this page', "Explain page {$nextPage}"];
+        } elseif ($tutor['mode'] === 'followup_part') {
+            $intent = 'followup_part';
+            $focusPhrase = $tutor['phrase'];
+            if (!empty($lastPages)) {
+                $presetPages = $this->fetchPagesByRefs($lastPages);
+                if (!empty($presetPages) && $focusPhrase !== '') {
+                    $presetPages = $this->reorderPagesByPhrase($presetPages, $focusPhrase);
+                    $low = mb_strtolower((string) ($presetPages[0]['content_preview'] ?? ''));
+                    $hit = false;
+                    foreach (preg_split('/\s+/u', mb_strtolower($focusPhrase)) as $w) {
+                        $w = preg_replace('/[^\p{L}\p{N}]/u', '', $w);
+                        if (mb_strlen($w) >= 4 && mb_strpos($low, $w) !== false) { $hit = true; break; }
+                    }
+                    if (!$hit) {
+                        // the confusing phrase is not on the pages shown before: look it up in the book
+                        $extra = $this->searchTextbook($focusPhrase, $grades, $subjects, 'new_topic', '', 'or');
+                        if (!empty($extra)) $presetPages = array_merge(array_slice($extra, 0, 2), $presetPages);
+                    }
+                }
+                if (empty($presetPages)) $presetPages = null;
+            }
+            $searchQuery = $focusPhrase !== '' ? $focusPhrase : ($resolvedTopic !== '' ? $resolvedTopic : $question);
+            $tutorActions = ['Explain it even simpler', 'Give an example', 'Quiz me on this page', 'Show textbook page'];
+        } elseif ($tutor['mode'] === 'simplify') {
+            $intent = 'simplify';
+            $tutorActions = ['Explain it even simpler', 'Give an example', 'Quiz me', 'Show textbook page'];
+        } elseif (!empty($lastPages)
+            && (preg_match('/\b(this|that|the same|current)\s+(page|part|topic|lesson|chapter)\b/i', $question)
+                || $intent === 'show_page'
+                || ($intent !== 'new_topic' && $this->extractTopic($question) === ''))) {
+            // "quiz me on this page", "give an example", "explain more": stay on the pages just shown
+            // instead of searching again (a new search can drift to a different topic).
+            $presetPages = $this->fetchPagesByRefs($lastPages) ?: null;
+            if ($presetPages !== null && $this->extractTopic($question) === '') {
+                $resolvedTopic = 'the textbook page(s) shown above';
+            }
+        }
+
         // Check if student is asking for Exercise solutions (e.g. "maths unit 1 exercise 1.2" or "help with exercise")
-        if (preg_match('/(?i)exercise/i', $question) || preg_match('/(?i)unit\s*\d+\s*exercise/i', $question)) {
+        if ($presetPages === null && (preg_match('/(?i)exercise/i', $question) || preg_match('/(?i)unit\s*\d+\s*exercise/i', $question))) {
             $exResponse = $this->handleGradePackExerciseRequest($question, $grades, $subjects, $language);
             if ($exResponse !== null) {
                 return $exResponse;
@@ -159,7 +244,7 @@ class TextbookAiController extends Controller
         //    phrase -> AND -> OR -> topic, all inside the selected grade.
         //    No cross-grade fallback: another grade's pages must never
         //    answer a question asked for the selected grade.
-        $pages = $this->searchTextbook($searchQuery, $grades, $subjects, $intent, $resolvedTopic, 'phrase');
+        $pages = $presetPages ?? $this->searchTextbook($searchQuery, $grades, $subjects, $intent, $resolvedTopic, 'phrase');
 
         if (empty($pages)) {
             $pages = $this->searchTextbook($searchQuery, $grades, $subjects, $intent, $resolvedTopic, 'and');
@@ -197,21 +282,40 @@ class TextbookAiController extends Controller
             }
         }
 
+        // Student asked for a specific numbered item (Exercise 1.2 / Example 3 / Activity 2.1)
+        // but only a loose keyword search matched: do NOT show unrelated pages as if they were it.
+        $topicWordCount = count(preg_split('/\s+/u', $this->extractTopic($question), -1, PREG_SPLIT_NO_EMPTY));
+        if ($presetPages === null && !empty($pages) && !$this->exactMatched && $topicWordCount <= 3
+            && preg_match('/\b(exercise|example|activity)\s*(\d+(?:\.\d+)*)/i', $question, $nm)) {
+            $what = ucfirst(strtolower($nm[1])) . ' ' . $nm[2];
+            $gl = implode(', ', array_map('intval', $grades));
+            $msg = $language === 'am'
+                ? "ይቅርታ፣ **{$what}** በተመረጠው የ{$gl}ኛ ክፍል መጽሐፍ ውስጥ አላገኘሁትም።\n\nእባክህ የትምህርቱን ርዕስ በመጻፍ ጠይቅ፣ ወይም ክፍሉን/የትምህርት ዓይነቱን አረጋግጥ።"
+                : "I could not find **{$what}** in the selected Grade {$gl} textbook, so I will not guess.\n\nTry asking by topic (for example \"explain osmosis\"), or double-check the grade and subject at the top.";
+            return response()->json([
+                'success' => true, 'response' => $msg, 'provider' => 'ፊደልሊንክ AI',
+                'pages' => [], 'grades' => $grades,
+                'suggested_actions' => ['Explain more', 'Give example', 'Quiz me'],
+            ]);
+        }
+
         if (empty($pages)) {
             return $this->fallbackResponse($question, $grades, $language);
         }
 
-        $suggestedActions = ['Explain more', 'Give 2 examples', 'Quiz me', 'Show textbook page'];
+        $suggestedActions = $tutorActions ?? ['Explain more', 'Give 2 examples', 'Quiz me', 'Show textbook page'];
 
         // 3b. Check AI Response Cache first (0 tokens, works offline!)
         $cacheKey = $this->buildCacheKey($question . '|topic:' . $resolvedTopic . '|intent:' . $intent . ($deepThink ? '|deep' : ''), $grades, $subjects, $language);
-        $cached = $this->getCachedResponse($cacheKey);
+        // Tutor answers depend on the conversation and on the exact pages, so they are never cached.
+        $useCache = $presetPages === null && !in_array($intent, ['page_explain', 'followup_part', 'simplify'], true);
+        $cached = $useCache ? $this->getCachedResponse($cacheKey) : null;
         if ($cached !== null) {
             return response()->json([
                 'success'           => true,
                 'response'          => $cached['response'],
                 'provider'          => ($cached['provider'] ?? 'ፊደልሊንክ AI') . ' (Cached)',
-                'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages, $question, $resolvedTopic),
+                'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages, $question, $resolvedTopic, (string) $cached['response']),
                 'grades'            => $grades,
                 'intent'            => $intent,
                 'suggested_actions' => $suggestedActions,
@@ -219,18 +323,36 @@ class TextbookAiController extends Controller
         }
 
         // 4. Build teaching prompt
-        $prompt = $this->buildTeachingPrompt($question, $pages, $grades, $language, $intent, $resolvedTopic, $deepThink);
+        $conversation = $this->buildConversationBlock(is_array($history) ? $history : [], $question);
+        $prompt = $this->buildTeachingPrompt($question, $pages, $grades, $language, $intent, $resolvedTopic, $deepThink, $conversation, $focusPhrase);
 
         // 5. Try Free Cloud AI Router FIRST (Gemini, Groq, Cohere, Mistral, HuggingFace)
-        $routerResponse = $this->aiRouter->ask($prompt, ['language' => $language, 'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN)]);
+        $routerOpts = ['language' => $language, 'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN)];
+        // Let the AI SEE the real book page(s): diagrams, tables and formulas that OCR text loses.
+        $wantsVision = $presetPages !== null || $deepThink || in_array($intent, ['page_explain', 'followup_part', 'simplify'], true);
+        $images = $wantsVision ? $this->collectPageImages($pages, 2) : [];
+        $routerResponse = $this->aiRouter->ask($prompt, $routerOpts + ['images' => $images]);
+        if (!($routerResponse['success'] ?? false)) {
+            // One retry with a smaller prompt (top 3 pages, shorter text). Big prompts are the
+            // usual reason a provider times out or rate-limits.
+            $compact = array_map(function ($p) {
+                $p['content_preview'] = mb_substr((string) ($p['content_preview'] ?? ''), 0, 1800);
+                return $p;
+            }, array_slice($pages, 0, 3));
+            $prompt2 = $this->buildTeachingPrompt($question, $compact, $grades, $language, $intent, $resolvedTopic, $deepThink, $conversation, $focusPhrase);
+            $routerResponse = $this->aiRouter->ask($prompt2, $routerOpts);
+        }
         if ($routerResponse['success'] && !str_contains($routerResponse['provider'] ?? '', 'EduLink Educational AI')) {
             $providerName = $routerResponse['provider'] ?? 'ፊደልሊንክ Cloud AI';
-            $this->saveCachedResponse($cacheKey, $routerResponse['response'], $providerName);
+            if ($useCache) {
+                $this->saveCachedResponse($cacheKey, $routerResponse['response'], $providerName);
+            }
+            $answerText = $this->injectSourceTags($intent, (string) $routerResponse['response'], count($pages));
             return response()->json([
                 'success'           => true,
-                'response'          => $routerResponse['response'],
+                'response'          => $answerText,
                 'provider'          => $providerName,
-                'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages, $question, $resolvedTopic),
+                'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages, $question . ' ' . $focusPhrase, $resolvedTopic, (string) $routerResponse['response'], $forceFull),
                 'grades'            => $grades,
                 'intent'            => $intent,
                 'suggested_actions' => $suggestedActions,
@@ -243,9 +365,9 @@ class TextbookAiController extends Controller
             if ($aiResponse['success']) {
                 return response()->json([
                     'success'           => true,
-                    'response'          => $aiResponse['text'],
+                    'response'          => $this->injectSourceTags($intent, (string) $aiResponse['text'], count($pages)),
                     'provider'          => 'ፊደልሊንክ AI (Local Ollama ' . $this->ollamaModel . ')',
-                    'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages, $question, $resolvedTopic),
+                    'pages'             => $intent === 'create_quiz' ? [] : $this->formatPageRefs($pages, $question . ' ' . $focusPhrase, $resolvedTopic, (string) $aiResponse['text'], $forceFull),
                     'grades'            => $grades,
                     'intent'            => $intent,
                     'suggested_actions' => $suggestedActions,
@@ -284,6 +406,10 @@ class TextbookAiController extends Controller
     // ─────────────────────────────────────────────────────────────────────────
     public function pageImage(Request $request, int $grade, string $subject, int $page): mixed
     {
+        // The subject goes into file paths: refuse anything that could escape the images folder.
+        if ($subject === '' || preg_match('#[/\\\\]|\.\.|\x00#', $subject) || $page < 1 || $page > 5000) {
+            return response()->json(['success' => false, 'message' => 'Invalid page request.'], 404);
+        }
         $padPage = str_pad($page, 4, '0', STR_PAD_LEFT);
         $subjectDir = str_replace([' ', '&'], ['_', 'and'], $subject);
         $resolvedPath = null;
@@ -292,8 +418,8 @@ class TextbookAiController extends Controller
         // 1. Check SQLite database for stored image_path
         $db = $this->openDb();
         if ($db) {
-            $stmt = $db->prepare("SELECT image_path FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number = ? LIMIT 1");
-            $stmt->execute([$grade, "%{$subject}%", $page]);
+            $stmt = $db->prepare("SELECT image_path FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number = ? ORDER BY (subject = ?) DESC LIMIT 1");
+            $stmt->execute([$grade, "%{$subject}%", $page, $subject]);
             $row = $stmt->fetch(\PDO::FETCH_ASSOC);
             if (!empty($row['image_path'])) {
                 $dbImg = $row['image_path'];
@@ -500,11 +626,11 @@ class TextbookAiController extends Controller
         }
 
         $encodedSub = rawurlencode($subject);
-        $pages = array_map(function ($r) use ($grade, $encodedSub) {
+        $pages = array_map(function ($r) use ($grade, $subject, $encodedSub) {
             $p = (int) $r['page_number'];
             return [
                 'page_number' => $p,
-                'printed_page_number' => ($p >= 12) ? ($p - 11) : $p,
+                'printed_page_number' => $this->printedByOffset((int) $grade, (string) $subject, $p),
                 'chapter' => $r['chapter'],
                 'content' => $r['content'] ?? '',
                 'image_url' => url("/api/ai/textbook/page-image/{$grade}/{$encodedSub}/{$p}"),
@@ -579,7 +705,7 @@ class TextbookAiController extends Controller
                 'grade' => (int) $row['grade'],
                 'subject' => $row['subject'],
                 'page_number' => (int) $row['page_number'],
-                'printed_page_number' => $row['printed_page_number'] ?? $row['page_number'],
+                'printed_page_number' => $this->printedByOffset((int) $row['grade'], (string) $row['subject'], (int) $row['page_number']) ?? ($row['printed_page_number'] ?? null),
                 'chapter' => $row['chapter'],
                 'content' => $row['content'] ?? '',
                 'image_url' => '/api/ai/textbook/page-image/' . $row['grade'] . '/' . rawurlencode($row['subject']) . '/' . $row['page_number'],
@@ -727,6 +853,20 @@ class TextbookAiController extends Controller
 
         $filteredWords = array_filter($allKeywords, fn($w) => !in_array(strtolower($w), $stopWords, true));
 
+        if ($mode === 'or') {
+            $expand = [
+                'ph'  => ['acid', 'acids', 'alkaline', 'indicator'],
+                'co2' => ['carbon', 'dioxide'],
+                'dna' => ['nucleic', 'gene'],
+                'atp' => ['energy', 'respiration'],
+            ];
+            foreach ($expand as $short => $more) {
+                if (in_array($short, array_map('strtolower', $filteredWords), true)) {
+                    $filteredWords = array_values(array_unique(array_merge($filteredWords, $more)));
+                }
+            }
+        }
+
         if (!empty($filteredWords)) {
             if ($mode === 'phrase' && count($filteredWords) > 1) {
                 return '"' . implode(' ', $filteredWords) . '"';
@@ -745,6 +885,7 @@ class TextbookAiController extends Controller
 
     private function searchTextbook(string $query, array $grades, array $subjects, string $intent = 'new_topic', string $resolvedTopic = '', string $searchMode = 'or'): array
     {
+        $this->exactMatched = false;
         $db = $this->openDb();
         if (!$db) return [];
 
@@ -791,6 +932,7 @@ class TextbookAiController extends Controller
                 $stmt->execute($secParams);
                 $secRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
                 if (!empty($secRows)) {
+                    $this->exactMatched = true;
                     return $this->fetchPagesWithAdjacent($db, $secRows, 4);
                 }
             } catch (\Exception $e) {
@@ -874,6 +1016,7 @@ class TextbookAiController extends Controller
                     return true;
                 }));
                 if (!empty($exactResults)) {
+                    $this->exactMatched = true;
                     return $this->expandAdjacentPages($db, $exactResults, 4);
                 }
             } catch (\Exception $e) {
@@ -895,7 +1038,7 @@ class TextbookAiController extends Controller
                     foreach ($grades as $g) {
                         $gSql = "
                             SELECT tp.grade, tp.subject, tp.page_number, tp.chapter,
-                                   SUBSTR(tp.content, 1, 2000) as content_preview,
+                                   SUBSTR(tp.content, 1, 4000) as content_preview,
                                    tp.image_path
                             FROM textbook_fts fts
                             JOIN textbook_pages tp ON fts.rowid = tp.id
@@ -910,7 +1053,7 @@ class TextbookAiController extends Controller
                                 $gParams[] = "%{$s}%";
                             }
                         }
-                        $gSql .= " ORDER BY CASE WHEN tp.page_number > 10 AND tp.content NOT LIKE '%Table of Contents%' THEN 0 ELSE 1 END ASC, rank LIMIT {$perGradeLimit}";
+                        $gSql .= " ORDER BY CASE WHEN tp.page_number > 12 AND tp.content NOT LIKE '%Table of Contents%' AND tp.content NOT LIKE '%Acknowledg%' AND tp.content NOT LIKE '%Preface%' AND tp.content NOT LIKE '%Foreword%' THEN 0 ELSE 1 END ASC, rank LIMIT {$perGradeLimit}";
                         $gStmt = $db->prepare($gSql);
                         $gStmt->execute($gParams);
                         foreach ($gStmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
@@ -923,7 +1066,7 @@ class TextbookAiController extends Controller
                 } else {
                     $sql = "
                         SELECT tp.grade, tp.subject, tp.page_number, tp.chapter,
-                               SUBSTR(tp.content, 1, 2000) as content_preview,
+                               SUBSTR(tp.content, 1, 4000) as content_preview,
                                tp.image_path
                         FROM textbook_fts fts
                         JOIN textbook_pages tp ON fts.rowid = tp.id
@@ -940,7 +1083,7 @@ class TextbookAiController extends Controller
                         }
                     }
 
-                    $sql .= " ORDER BY CASE WHEN tp.page_number > 10 AND tp.content NOT LIKE '%Table of Contents%' THEN 0 ELSE 1 END ASC, rank LIMIT 4";
+                    $sql .= " ORDER BY CASE WHEN tp.page_number > 12 AND tp.content NOT LIKE '%Table of Contents%' AND tp.content NOT LIKE '%Acknowledg%' AND tp.content NOT LIKE '%Preface%' AND tp.content NOT LIKE '%Foreword%' THEN 0 ELSE 1 END ASC, rank LIMIT 4";
 
                     $stmt = $db->prepare($sql);
                     $stmt->execute($params);
@@ -973,7 +1116,7 @@ class TextbookAiController extends Controller
 
         $stmt = $db->prepare("
             SELECT grade, subject, page_number, chapter,
-                   SUBSTR(content, 1, 2500) as content_preview, image_path
+                   SUBSTR(content, 1, 4000) as content_preview, image_path
             FROM textbook_pages
             WHERE grade = ? AND subject = ? AND page_number IN (?, ?)
             ORDER BY page_number ASC
@@ -1022,7 +1165,7 @@ class TextbookAiController extends Controller
         if (!isset($seen[$nextKey]) && count($collected) < $maxTotal) {
             $stmt = $db->prepare("
                 SELECT grade, subject, page_number, chapter,
-                       SUBSTR(content, 1, 2000) as content_preview, image_path
+                       SUBSTR(content, 1, 4000) as content_preview, image_path
                 FROM textbook_pages
                 WHERE grade = ? AND subject = ? AND page_number = ?
                 LIMIT 1
@@ -1185,7 +1328,7 @@ class TextbookAiController extends Controller
             $pagesRef = $croppedPages;
         }
 
-        $primaryPrintedPage = ($targetPageNum >= 12) ? ($targetPageNum - 11) : $targetPageNum;
+        $primaryPrintedPage = $this->printedByOffset((int) $gradeNum, (string) $subjectName, (int) $targetPageNum) ?? $targetPageNum;
         $header = $isAmharic
             ? "### 📝 {$gradeNum}ኛ ክፍል {$subjectName} — Exercise {$exSubNum} መልሶች\n"
               . "#### 🖼️ Exercise {$exSubNum} — የመጽሐፉ ገጽ ስዕል ከታች (ገጽ {$primaryPrintedPage})\n"
@@ -1558,6 +1701,296 @@ class TextbookAiController extends Controller
         }
     }
 
+    // ─────────────────────────────────────────────────────────────────────────
+    //  TUTOR MODE: "explain page 12", "I did not understand this part", memory
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /** "page 12", "p. 12", "pages 12-14", "12th page", "ገጽ 12" => ['start'=>12,'end'=>12] */
+    private function parsePageRequest(string $q): ?array
+    {
+        $patterns = [
+            '/\b(?:pages?|pgs?|p)\.?\s*(?:no\.?|number|num\.?|#)?\s*(\d{1,4})(?:\s*(?:-|\x{2013}|to|and|&)\s*(\d{1,4}))?(?!\d)/iu',
+            '/ገጽ\s*(?:ቁጥር\s*)?(\d{1,4})(?:\s*(?:-|\x{2013}|እስከ)\s*(\d{1,4}))?/u',
+            '/\b(\d{1,4})\s*(?:st|nd|rd|th)\s+page\b/iu',
+            '/(\d{1,4})\s*ኛ?\s*ገጽ/u',
+        ];
+        foreach ($patterns as $pat) {
+            if (preg_match($pat, $q, $m)) {
+                $start = (int) $m[1];
+                $end = (isset($m[2]) && $m[2] !== '') ? (int) $m[2] : $start;
+                if ($start < 1 || $start > 2000) continue;
+                if ($end < $start) $end = $start;
+                if ($end - $start > 2) $end = $start + 2; // at most 3 pages at once
+                return ['start' => $start, 'end' => $end];
+            }
+        }
+        return null;
+    }
+
+    /** "page 12 Biology" typed with the subject chip on All: find the subject in the sentence. */
+    private function inferSubjectFromQuestion(string $question, array $grades): string
+    {
+        $db = $this->openDb();
+        if (!$db) return '';
+        $g = (int) ($grades[0] ?? 0);
+        $stmt = $db->prepare("SELECT DISTINCT subject FROM textbook_pages WHERE grade = ?");
+        $stmt->execute([$g]);
+        $subjects = array_map(fn($r) => (string) $r['subject'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
+        usort($subjects, fn($a, $b) => mb_strlen($b) <=> mb_strlen($a)); // longest name first
+        $low = mb_strtolower($question);
+        foreach ($subjects as $sub) {
+            if ($sub !== '' && mb_strpos($low, mb_strtolower($sub)) !== false) return $sub;
+        }
+        if (preg_match('/\\bmaths?\\b/i', $question)) {
+            foreach ($subjects as $sub) if (stripos($sub, 'math') !== false) return $sub;
+        }
+        return '';
+    }
+
+    /** Pull the quoted / referenced sentence out of "when you say '...' I didn't understand". */
+    private function extractFocusPhrase(string $q): string
+    {
+        if (preg_match('/[\x{201C}"\x{2018}\x{00AB}]([^\x{201D}"\x{2019}\x{00BB}\n]{3,200})[\x{201D}"\x{2019}\x{00BB}]/u', $q, $m)) {
+            return trim($m[1]);
+        }
+        if (preg_match('/(?:when you (?:say|said|mention(?:ed)?|write|wrote)|you (?:said|mentioned|wrote)|the part (?:about|where|that says|that|of)|ያልከው|ያልሽው)\s*[:,\-]?\s*(.{3,200}?)(?:[.?!]|\s+(?:i|I)\s+(?:did|do|don|can)|$)/iu', $q, $m)) {
+            $phrase = trim($m[1], " \t,-:");
+            return $phrase;
+        }
+        return '';
+    }
+
+    /**
+     * Decide whether this message is a tutor-style request.
+     * Returns ['mode' => page_explain|followup_part|simplify|null, ...]
+     */
+    private function detectTutorMode(string $question, array $history, array $lastPages): array
+    {
+        $page = $this->parsePageRequest($question);
+        if ($page !== null) {
+            return ['mode' => 'page_explain', 'start' => $page['start'], 'end' => $page['end'], 'phrase' => ''];
+        }
+
+        $confused = (bool) preg_match(
+            '/(?:didn.?t|did not|don.?t|do not|can.?t|cannot|couldn.?t|not able to)\s+(?:really\s+)?(?:understand|get|follow)|confus|not clear|unclear|too (?:hard|difficult|complex)|simpler|simple words|more simply|easier|explain (?:it )?again|once more|አልገባኝም|አይገባኝም|ግልጽ አይደለም|በቀላሉ|እንደገና አስረዳ/iu',
+            $question
+        );
+        $partRef = (bool) preg_match(
+            '/when you (?:say|said|mention(?:ed)?|write|wrote)|you (?:said|mentioned|wrote)|this part|that part|the part|this line|that line|this sentence|this word|that word|this step|that step|this one|that one|ይህ ክፍል|ይህ ቃል|ያልከው|ያልሽው/iu',
+            $question
+        );
+
+        $hasPrev = !empty($lastPages);
+        if (!$hasPrev) {
+            foreach (array_reverse($history) as $m) {
+                if (($m['role'] ?? '') === 'assistant' && trim((string) ($m['content'] ?? '')) !== '') { $hasPrev = true; break; }
+            }
+        }
+
+        $topicWords = preg_split('/\s+/u', $this->extractTopic($question), -1, PREG_SPLIT_NO_EMPTY);
+        if ($hasPrev && ($partRef || ($confused && count($topicWords) === 0))) {
+            return ['mode' => 'followup_part', 'phrase' => $this->extractFocusPhrase($question)];
+        }
+        if ($confused && $this->extractTopic($question) !== '') {
+            return ['mode' => 'simplify', 'phrase' => ''];
+        }
+        return ['mode' => null, 'phrase' => ''];
+    }
+
+    private function sanitizeLastPages($raw): array
+    {
+        $out = [];
+        $seen = [];
+        foreach (array_slice(is_array($raw) ? $raw : [], 0, 6) as $r) {
+            if (!is_array($r)) continue;
+            $g = (int) ($r['grade'] ?? 0);
+            $subj = trim((string) ($r['subject'] ?? ''));
+            $pg = (int) ($r['page_number'] ?? 0);
+            if ($g < 1 || $g > 17 || $subj === '' || $pg < 1 || $pg > 5000 || preg_match('#[/\\\\]|\.\.#', $subj)) continue;
+            $k = "{$g}|{$subj}|{$pg}";
+            if (isset($seen[$k])) continue;
+            $seen[$k] = true;
+            $out[] = ['grade' => $g, 'subject' => $subj, 'page_number' => $pg];
+        }
+        return $out;
+    }
+
+    private function pdfPageFromPrinted(int $grade, string $subject, int $printed): int
+    {
+        $map = $this->loadOffsetMap();
+        return $printed + ($map[$grade . '|' . mb_strtolower($subject)] ?? 0);
+    }
+
+    /** Load the page(s) the student typed as BOOK page numbers (e.g. "page 12"). */
+    private function fetchPrintedPages(array $grades, string $subject, int $startPrinted, int $endPrinted): array
+    {
+        $result = ['pages' => [], 'maxPrinted' => null];
+        $db = $this->openDb();
+        if (!$db) return $result;
+        $grade = (int) ($grades[0] ?? 0);
+
+        $stmt = $db->prepare(
+            "SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 4000) AS content_preview, image_path
+             FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number = ?
+             ORDER BY (subject = ?) DESC LIMIT 1"
+        );
+        for ($pr = $startPrinted; $pr <= $endPrinted; $pr++) {
+            $pdf = $this->pdfPageFromPrinted($grade, $subject, $pr);
+            $stmt->execute([$grade, "%{$subject}%", $pdf, $subject]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if ($row) $result['pages'][] = $row;
+        }
+
+        $mx = $db->prepare("SELECT MAX(page_number) AS m FROM textbook_pages WHERE grade = ? AND subject LIKE ?");
+        $mx->execute([$grade, "%{$subject}%"]);
+        $m = $mx->fetch(\PDO::FETCH_ASSOC);
+        if ($m && $m['m'] !== null) {
+            $off = $this->loadOffsetMap()[$grade . '|' . mb_strtolower($subject)] ?? 0;
+            $result['maxPrinted'] = max(1, (int) $m['m'] - $off);
+        }
+        return $result;
+    }
+
+    /** Re-load pages the previous answer used (exact grade/subject/page from the client). */
+    private function fetchPagesByRefs(array $refs): array
+    {
+        $db = $this->openDb();
+        if (!$db || empty($refs)) return [];
+        $stmt = $db->prepare(
+            "SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 4000) AS content_preview, image_path
+             FROM textbook_pages WHERE grade = ? AND subject = ? AND page_number = ? LIMIT 1"
+        );
+        $pages = [];
+        foreach ($refs as $r) {
+            $stmt->execute([$r['grade'], $r['subject'], $r['page_number']]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if ($row) $pages[] = $row;
+        }
+        return $pages;
+    }
+
+    /** Put the page that contains the confusing phrase first. */
+    private function reorderPagesByPhrase(array $pages, string $phrase): array
+    {
+        if ($phrase === '' || count($pages) < 2) return $pages;
+        $words = [];
+        foreach (preg_split('/\s+/u', mb_strtolower($phrase)) as $w) {
+            $w = preg_replace('/[^\p{L}\p{N}]/u', '', $w);
+            if (mb_strlen($w) >= 3) $words[$w] = true;
+        }
+        $words = array_keys($words);
+        $scored = [];
+        foreach ($pages as $i => $p) {
+            $low = mb_strtolower((string) ($p['content_preview'] ?? ''));
+            $sc = 0;
+            foreach ($words as $w) if (mb_strpos($low, $w) !== false) $sc++;
+            $scored[] = [$sc, $i, $p];
+        }
+        usort($scored, fn($a, $b) => $b[0] <=> $a[0] ?: $a[1] <=> $b[1]);
+        return array_map(fn($x) => $x[2], $scored);
+    }
+
+    /** Base64 JPEG of a textbook page (local file, or the GitHub copy on hosted servers). */
+    private function loadPageImageBase64(array $p): ?string
+    {
+        $grade = (int) $p['grade'];
+        $subject = (string) $p['subject'];
+        $page = (int) $p['page_number'];
+        $key = 'pgimg:' . $grade . ':' . md5($subject) . ':' . $page;
+        try {
+            $c = Cache::get($key);
+            if (is_string($c) && $c !== '') return $c;
+        } catch (\Throwable $e) {
+            // cache unavailable: continue without it
+        }
+
+        $pad = str_pad((string) $page, 4, '0', STR_PAD_LEFT);
+        $subjectDir = str_replace([' ', '&'], ['_', 'and'], $subject);
+        $rel = ltrim(str_replace('\\', '/', (string) ($p['image_path'] ?? '')), '/');
+        $candidates = [];
+        if ($rel !== '' && !str_contains($rel, '..')) {
+            $candidates[] = $rel;
+            $pos = strpos($rel, 'page_images/');
+            if ($pos !== false) $candidates[] = substr($rel, $pos + 12);
+        }
+        $candidates[] = "grade_{$grade}/{$subjectDir}/p{$pad}.jpg";
+        $candidates = array_values(array_unique($candidates));
+
+        $bytes = null;
+        foreach ($candidates as $c) {
+            $path = $this->imagesBasePath . '/' . $c;
+            if (is_file($path)) { $bytes = @file_get_contents($path); break; }
+        }
+        if ($bytes === null || $bytes === false) {
+            $bytes = null;
+            foreach ($candidates as $c) {
+                try {
+                    $url = 'https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/page_images/'
+                        . implode('/', array_map('rawurlencode', explode('/', $c)));
+                    $r = Http::timeout(12)->get($url);
+                    if ($r->successful() && strlen($r->body()) > 2000) { $bytes = $r->body(); break; }
+                } catch (\Throwable $e) {
+                    // try next candidate
+                }
+            }
+        }
+        if ($bytes === null || strlen($bytes) > 4500000) return null;
+
+        $b64 = base64_encode($bytes);
+        try {
+            if (strlen($b64) < 900000) Cache::put($key, $b64, 86400);
+        } catch (\Throwable $e) {
+            // ignore cache write failure
+        }
+        return $b64;
+    }
+
+    private function collectPageImages(array $pages, int $max = 2): array
+    {
+        $images = [];
+        foreach (array_slice($pages, 0, $max) as $p) {
+            $b64 = $this->loadPageImageBase64($p);
+            if ($b64 !== null) $images[] = ['mime' => 'image/jpeg', 'data' => $b64];
+        }
+        return $images;
+    }
+
+    /** Last few turns, so the AI "remembers" what was already explained. */
+    private function buildConversationBlock(array $history, string $question): string
+    {
+        $turns = [];
+        $items = array_slice($history, -7);
+        $n = count($items);
+        foreach ($items as $i => $m) {
+            $role = ($m['role'] ?? '') === 'assistant' ? 'Tutor' : 'Student';
+            $text = trim((string) ($m['content'] ?? ''));
+            if ($text === '') continue;
+            // the current question is sent again as the last history item: skip it
+            if ($i === $n - 1 && $role === 'Student' && strcasecmp($text, trim($question)) === 0) continue;
+            $text = preg_replace('/\[\[SOURCE:\d+\]\]/', '', $text);
+            $text = preg_replace('/\s+/u', ' ', $text);
+            $limit = $role === 'Tutor' ? 1200 : 400;
+            if (mb_strlen($text) > $limit) $text = mb_substr($text, 0, $limit) . '…';
+            $turns[] = "{$role}: {$text}";
+        }
+        return implode("\n", $turns);
+    }
+
+    /** Tutor answers get their page images from the app, not from tags the AI may forget. */
+    private function injectSourceTags(string $intent, string $text, int $pageCount): string
+    {
+        if (!in_array($intent, ['page_explain', 'followup_part', 'simplify'], true) || $pageCount < 1) {
+            return $text;
+        }
+        $text = trim(preg_replace('/\[\[SOURCE:\d+\]\]/', '', $text));
+        if ($intent === 'page_explain') {
+            $tags = '';
+            for ($i = 1; $i <= min(3, $pageCount); $i++) $tags .= "[[SOURCE:{$i}]]\n";
+            return $tags . "\n" . $text;
+        }
+        return $text . "\n\n[[SOURCE:1]]";
+    }
+
     private function detectIntent(string $question): string
     {
         $q = mb_strtolower(trim($question));
@@ -1609,7 +2042,7 @@ class TextbookAiController extends Controller
             . 'short|notes?|summary|summarize|summarise|brief|formula|formulas|compare|difference|between|'
             . 'why|does|do|did|how|reason|page|view|display|think|step|by|in|depth|and|it|this|that|these|those|'
             . 'again|also|can|could|would|want|need|help|with|from|textbook|book|grade|think|verify|every|detail|thorough|structured|'
-            . 'ምሳሌ|ስጠኝ|ስጠኝ|አብራራ|አስረዳኝ|ተጨማሪ|ፈትነኝ|ማስታወሻ|አጠቃልል|ማጠቃለያ|ቀመር|ትርጉም|ልዩነት|ለምን|እባክህ|እባክሽ|ምንድን|ነው|ንገረኝ|አሳየኝ|ገጽ';
+            . 'make|made|let|lets|try|then|just|so|but|still|now|too|sorry|teacher|sir|miss|yes|no|you|even|very|much|bit|little|slowly|slower|clearly|plain|plainly|understand|understood|confused|confusing|clear|unclear|simpler|simple|easier|easy|once|really|didnt|didn|dont|don|cant|not|part|say|said|says|mention|mentioned|hard|difficult|words?|line|sentence|steps|thanks|thank|okay|ok|ምሳሌ|ስጠኝ|ስጠኝ|አብራራ|አስረዳኝ|ተጨማሪ|ፈትነኝ|ማስታወሻ|አጠቃልል|ማጠቃለያ|ቀመር|ትርጉም|ልዩነት|ለምን|እባክህ|እባክሽ|ምንድን|ነው|ንገረኝ|አሳየኝ|ገጽ';
         $t = preg_replace('/\b(?:' . $filler . ')\b/iu', ' ', $t);
         $t = preg_replace('/[^\p{L}\p{N}\s]/u', ' ', $t);
         $t = trim(preg_replace('/\s+/u', ' ', $t));
@@ -1652,20 +2085,27 @@ class TextbookAiController extends Controller
         ];
     }
 
-    private function buildTeachingPrompt(string $question, array $pages, array $grades, string $language, string $intent = 'new_topic', string $resolvedTopic = '', bool $deepThink = false): string
+    private function buildTeachingPrompt(string $question, array $pages, array $grades, string $language, string $intent = 'new_topic', string $resolvedTopic = '', bool $deepThink = false, string $conversation = '', string $focusPhrase = ''): string
     {
         $gradeLabels = array_map(fn($g) => ((int) $g >= 13) ? ('College Level ' . ((int) $g - 12)) : "Grade {$g}", $grades);
         $gradeStr    = implode(' & ', $gradeLabels);
         $contextParts = [];
 
         foreach ($pages as $i => $page) {
+            // Top 3 pages keep full text; later pages are trimmed to keep the prompt fast.
+            $limit = $i < 3 ? 4000 : 1500;
+            $page['content_preview'] = mb_substr((string) ($page['content_preview'] ?? ''), 0, $limit);
             $pgGrade = (int) $page['grade'];
             $pgLabel = $pgGrade >= 13 ? ('College Level ' . ($pgGrade - 12)) : "Grade {$pgGrade}";
+            // Students quote the number PRINTED in the book, not the PDF file index.
+            $printed = $this->printedPageFor($page, (string) ($page['content_preview'] ?? ''));
+            $bookPg = $printed !== null ? $printed : $page['page_number'];
             $contextParts[] = sprintf(
-                "[Source %d] %s — %s, Page %d (%s):\n%s",
+                "[Source %d] %s — %s, BOOK PAGE %s (file page %d) (%s):\n%s",
                 $i + 1,
                 $page['subject'],
                 $pgLabel,
+                $bookPg,
                 $page['page_number'],
                 $page['chapter'] ?? 'General',
                 $page['content_preview']
@@ -1679,6 +2119,9 @@ class TextbookAiController extends Controller
             'why_question' => "The student is asking WHY: '{$question}'. Focus directly on explaining the scientific reason/cause using facts from the textbook sources.",
             'give_example' => "The student asked for EXAMPLES regarding '{$resolvedTopic}'. Provide AT LEAST 2 distinct, concrete worked examples directly from the textbook pages above (e.g. Example 1 and Example 2), citing each page number clearly.",
             'create_quiz'  => "The student typed 'Quiz me'. Generate 3 practice quiz questions (MCQ + Short Answer) directly grounded in the textbook sources below, including an Answer Key with page citations.",
+            'page_explain' => "The student says they did NOT understand the textbook page(s) shown below (the page number they asked for). Act like a patient, kind teacher. Explain the page from top to bottom so a struggling student can follow: every heading, paragraph, definition, figure, picture, table, formula and example on the page. Explain each new term in simple words with a small everyday example. Do not skip anything important.",
+            'followup_part' => "The student did NOT understand one part of your previous explanation (see CONVERSATION SO FAR). Re-explain ONLY that part, much simpler and slower than before, in different words, with a fresh everyday analogy from Ethiopian daily life. If no specific part is named, re-explain your previous answer in 4 very short, simple steps and then ask which sentence or word is still unclear. Never repeat your earlier wording.",
+            'simplify'     => "The student says they did not understand '{$resolvedTopic}'. Teach it from zero in very simple words: what it is, why it matters, an everyday analogy, a small worked example, and where it is in the book.",
             'show_page'    => "The student asked to see the page. Direct them to the page number and summarize what is on that page.",
             'short_note'   => "The student wants a SHORT NOTE on '{$resolvedTopic}' for revision. Give compact bullet-point notes: key definition, main points, important terms/formulas, one example. Keep it short enough to copy into a notebook. Cite page numbers.",
             'definition'   => "The student wants a DEFINITION of '{$resolvedTopic}'. Give the textbook definition first (quote or close paraphrase with page citation), then a simple explanation and one example.",
@@ -1695,8 +2138,20 @@ class TextbookAiController extends Controller
             default => "Respond in clear, simple English.",
         };
 
+        $isTutor = in_array($intent, ['page_explain', 'followup_part', 'simplify'], true);
+        $formatRule = match ($intent) {
+            'page_explain' => "Format your response with these sections:\n   ### 📖 What this page is about (1-2 simple sentences)\n   ### Step-by-step explanation (go through the page from top to bottom; explain every heading, paragraph, definition, table and formula; put each new term in **bold** and explain it in simple words with a small everyday example)\n   ### 🖼 Look at the page (explain every picture, diagram, table or graph on the page and exactly how to read it)\n   ### ✅ Check yourself (2 short questions, then their answers)\n   Finish with: \"Which part is still confusing? Tell me the sentence or word and I will explain it again.\"",
+            'followup_part', 'simplify' => "Format your response with these sections:\n   ### In simple words\n   ### Think of it like this (one everyday Ethiopian analogy)\n   ### Small example (step by step)\n   ### Where it is in your book (book page number)\n   ### Quick check (one short question)\n   Finish with: \"Still unclear? Tell me which word or sentence and I will explain just that.\"",
+            default => "Format your response into these sections:\n   ### Short Answer\n   ### Explanation (numbered steps & examples)\n   ### Textbook References",
+        };
+        $citeRule = $isTutor
+            ? "Cite pages as \"Grade X Subject, book page Z\" using the BOOK PAGE numbers shown above. Do NOT write any [[SOURCE:n]] tags: the app shows the real book page image by itself."
+            : "Cite relevant sources as \"Grade X / College Level Y Subject, page Z\" (use the BOOK PAGE number). Right after explaining a level, definition, question, or worked example from a source, place its exact inline image tag on its own line as [[SOURCE:1]], [[SOURCE:2]], etc. (matching [Source 1], [Source 2] above) so the app displays that cropped textbook section right below your explanation.";
+        $conversationSection = $conversation !== '' ? "CONVERSATION SO FAR (keep continuity, never repeat yourself word for word):\n{$conversation}\n\n" : '';
+        $focusSection = $focusPhrase !== '' ? "THE STUDENT DID NOT UNDERSTAND THIS PART: \"{$focusPhrase}\"\n\n" : '';
+
         $deepThinkBlock = $deepThink
-            ? "\n6. DEEP THINK MODE IS ON: Give a thorough, step-by-step structured explanation covering exact definitions, how concepts differ or build across ALL selected levels/modules (e.g., Level 1 vs Level 2 vs Level 3/SQL if present in the sources), concrete examples/commands from the sources, and exact citations."
+            ? "\n8. DEEP THINK MODE IS ON: Give a thorough, step-by-step structured explanation covering exact definitions, how concepts differ or build across ALL selected levels/modules (e.g., Level 1 vs Level 2 vs Level 3/SQL if present in the sources), concrete examples/commands from the sources, and exact citations."
             : '';
 
         return <<<PROMPT
@@ -1709,18 +2164,17 @@ STUDENT PROFILE:
 INTENT TASK:
 {$intentInstruction}
 
-TEXTBOOK CONTENT & MULTIPLE PAGE REFERENCES FOUND:
+{$conversationSection}{$focusSection}TEXTBOOK CONTENT & MULTIPLE PAGE REFERENCES FOUND:
 {$context}
 
 TEACHING RULES — FOLLOW STRICTLY:
 1. Use ONLY the textbook sources above for facts, questions, numbers, and page citations. Never invent a question, value, quotation, or reference.
-2. Format your response into these sections:
-   ### Short Answer
-   ### Explanation (numbered steps & examples)
-   ### Textbook References
-3. If the sources do not contain enough information to answer exactly, say: "I could not find enough information in your selected textbook. Would you like a general explanation?"
-4. Cite relevant sources as "Grade X / College Level Y Subject, page Z". Right after explaining a level, definition, question, or worked example from a source, place its exact inline image tag on its own line as [[SOURCE:1]], [[SOURCE:2]], etc. (matching [Source 1], [Source 2] above) so the app displays that cropped textbook section right below your explanation.
-5. {$langInstruction}{$deepThinkBlock}
+2. {$formatRule}
+3. The page text comes from OCR and may be messy or cut off. Read it carefully before deciding something is missing. If the topic is clearly on the pages, ANSWER from them. If one small detail (for example a formula whose symbols were garbled by OCR) is unreadable but is standard for this grade level, you may state it and mark it "(standard formula, check your book)". Only if the topic is truly not in the sources say: "I could not find enough information in your selected textbook. Would you like a general explanation?"
+4. {$citeRule}
+5. {$langInstruction}
+6. If page images are attached, LOOK at them carefully: describe every figure, table and diagram, and read formulas and numbers exactly from the image. The OCR text may contain mistakes, so trust the image when they differ.
+7. Talk like a kind teacher to a student: short sentences, simple words, one idea at a time.{$deepThinkBlock}
 
 STUDENT QUESTION: {$question}
 
@@ -1763,12 +2217,12 @@ PROMPT;
 
     /**
      * Estimate which vertical slice of the page image holds the answer.
-     * We do not store word coordinates, so we use the FULL page text and the
-     * character offset of the best matching line (much closer to the real
-     * vertical position than a line index on a truncated preview).
-     * Returns [top, bottom, confident]. Not confident => show the full page.
+     * No word coordinates are stored, so we score windows of lines on the FULL page text
+     * using: numbered item (Example 2), topic words, formulas (F = ma) and words that the
+     * AI answer itself reused from the page. The best window's character offset becomes
+     * the vertical position. Returns [top, bottom, confident]; not confident => full page.
      */
-    private function computeSmartCrop(string $content, string $question, string $resolvedTopic): array
+    private function computeSmartCrop(string $content, string $question, string $resolvedTopic, string $answer = ''): array
     {
         $content = trim($content);
         $total = mb_strlen($content);
@@ -1776,64 +2230,155 @@ PROMPT;
             return [0.0, 1.0, false];
         }
 
-        $needles = [];
-        $numbered = null;
-        if (preg_match('/\b(example|exercise|question|unit|chapter)\s*#?\s*(\d+(?:\.\d+)*)/i', $question, $m)) {
-            $numbered = mb_strtolower($m[1] . ' ' . $m[2]);
-        }
         $stop = ['what','which','explain','define','definition','about','from','with','give','example','examples','question','questions',
                  'textbook','page','show','more','please','tell','does','this','that','have','between','difference',
-                 'is','of','in','on','to','me','my','it','an','as','at','be','by','do','if','or','so','we','us','are','the','and','for'];
-        $words = preg_split('/\s+/u', mb_strtolower(trim($resolvedTopic . ' ' . $question)));
-        foreach ($words as $w) {
+                 'is','of','in','on','to','me','my','it','an','as','at','be','by','do','if','or','so','we','us','are','the','and','for',
+                 'short','answer','explanation','references','reference','source','grade','steps','step','following','students','student',
+                 'because','called','known','their','there','these','those','which','would','could','should','using','used','where','when'];
+
+        $topicNeedles = [];
+        foreach (preg_split('/\s+/u', mb_strtolower(trim($resolvedTopic . ' ' . $question))) as $w) {
             $w = preg_replace('/[^\p{L}\p{N}]/u', '', $w);
-            if (mb_strlen($w) >= 2 && !in_array($w, $stop, true)) {
-                $needles[$w] = true;
+            if (mb_strlen($w) >= 2 && !in_array($w, $stop, true)) $topicNeedles[$w] = true;
+        }
+        $topicNeedles = array_keys($topicNeedles);
+
+        $answerNeedles = [];
+        if ($answer !== '') {
+            $plain = mb_strtolower(preg_replace('/\[\[SOURCE:\d+\]\]|[#*_`>|]/u', ' ', $answer));
+            foreach (preg_split('/\s+/u', $plain) as $w) {
+                $w = preg_replace('/[^\p{L}\p{N}]/u', '', $w);
+                if (mb_strlen($w) >= 5 && !in_array($w, $stop, true)) $answerNeedles[$w] = true;
+                if (count($answerNeedles) >= 80) break;
             }
         }
-        $needles = array_keys($needles);
+        $answerNeedles = array_keys($answerNeedles);
+
+        // Formulas such as "F = ma", "a^2 + b^2 = c^2", "v = u + at" (compared with spaces removed)
+        $formulas = [];
+        if (preg_match_all('/[A-Za-z][A-Za-z0-9]{0,3}\s*=\s*[A-Za-z0-9][A-Za-z0-9\s\*\/\+\-\^\(\)]{0,14}/u', $answer . ' ' . $question, $fm)) {
+            foreach ($fm[0] as $f) {
+                $n = mb_strtolower(preg_replace('/\s+/', '', $f));
+                if (mb_strlen($n) >= 3) $formulas[$n] = true;
+                if (count($formulas) >= 8) break;
+            }
+        }
+        $formulas = array_keys($formulas);
+
+        $numbered = null;
+        if (preg_match('/\b(example|exercise|activity|question|unit|chapter)\s*#?\s*(\d+(?:\.\d+)*)/i', $question, $m)) {
+            $numbered = '/' . preg_quote(mb_strtolower($m[1] . ' ' . $m[2]), '/') . '(?!\d)/iu';
+        }
 
         $lines = preg_split('/\r?\n/', $content);
-        $offset = 0;
-        $bestIdx = null;
-        $bestScore = 0;
-        $bestOffset = 0;
-        foreach ($lines as $idx => $line) {
-            $lineLower = mb_strtolower($line);
-            $len = mb_strlen($line) + 1;
-            $score = 0;
-            if ($numbered !== null && preg_match('/' . preg_quote($numbered, '/') . '(?!\d)/iu', $lineLower)) {
-                $score += 50;
+        $scores = [];
+        $offsets = [];
+        $off = 0;
+        foreach ($lines as $i => $line) {
+            $low = mb_strtolower($line);
+            $squashed = preg_replace('/\s+/', '', $low);
+            $sc = 0;
+            if ($numbered !== null && preg_match($numbered, $low)) $sc += 50;
+            foreach ($topicNeedles as $n) {
+                if (mb_strpos($low, $n) !== false) { $sc += 2; if (mb_strlen($line) <= 90) $sc += 1; }
             }
-            foreach ($needles as $n) {
-                if (mb_strpos($lineLower, $n) !== false) {
-                    $score += 2;
-                    // Headings / definitions (short lines) are the best anchor
-                    if (mb_strlen($line) <= 90) $score += 1;
-                }
+            foreach ($answerNeedles as $n) {
+                if (mb_strpos($low, $n) !== false) $sc += 1;
             }
-            if ($score > $bestScore) {
-                $bestScore = $score;
-                $bestIdx = $idx;
-                $bestOffset = $offset;
+            foreach ($formulas as $f) {
+                if (mb_strpos($squashed, $f) !== false) $sc += 6;
             }
-            $offset += $len;
+            $scores[$i] = $sc;
+            $offsets[$i] = $off;
+            $off += mb_strlen($line) + 1;
         }
 
-        if ($bestIdx === null || $bestScore < 2) {
+        $n = count($lines);
+        $win = 5;
+        $bestI = null;
+        $best = 0;
+        for ($i = 0; $i < $n; $i++) {
+            $sum = 0;
+            for ($j = $i; $j < min($n, $i + $win); $j++) $sum += $scores[$j];
+            if ($sum > $best) { $best = $sum; $bestI = $i; }
+        }
+
+        if ($bestI === null || $best < 3) {
             return [0.0, 1.0, false];
         }
+        // Ties favour the earliest window, which may start on lines that matched nothing.
+        // Start at the first line that actually matched.
+        for ($j = $bestI; $j < min($n, $bestI + $win); $j++) {
+            if ($scores[$j] > 0) { $bestI = $j; break; }
+        }
 
-        $center = $bestOffset / max(1, $total);
-        $top = max(0.0, round($center - 0.10, 2));
-        $bottom = min(1.0, round($center + 0.38, 2));
+        $center = $offsets[$bestI] / max(1, $total);
+        $top = max(0.0, round($center - 0.05, 2));
+        $bottom = min(1.0, round($top + 0.45, 2));
         if ($bottom - $top < 0.45) {
             $top = max(0.0, round($bottom - 0.45, 2));
         }
         return [$top, $bottom, true];
     }
 
-    private function formatPageRefs(array $pages, string $question = '', string $resolvedTopic = ''): array
+    /**
+     * Printed page number shown in the book. The offset between PDF page and printed number
+     * differs per book (verified: G9 Biology 7, G9 Chemistry 7, G10 Maths 9, G12 Physics 6).
+     * Extra books can be listed in textbook_ai/data/page_offsets.json
+     * (generate it with textbook_ai/compute_page_offsets.py). Unknown book => null, and the
+     * app then shows the PDF page number instead of a WRONG printed number.
+     */
+    private function printedByOffset(int $grade, string $subject, int $pdfPage): ?int
+    {
+        $map = $this->loadOffsetMap();
+        $key = $grade . '|' . mb_strtolower($subject);
+        if (!isset($map[$key])) return null;
+        $v = $pdfPage - $map[$key];
+        return $v >= 1 ? $v : null;
+    }
+
+    private function loadOffsetMap(): array
+    {
+        if ($this->offsetMap === null) {
+            $this->offsetMap = [
+                '9|biology' => 7, '9|chemistry' => 7, '10|mathematics' => 9, '12|physics' => 6,
+            ];
+            $file = base_path('../textbook_ai/data/page_offsets.json');
+            if (is_file($file)) {
+                $j = json_decode((string) file_get_contents($file), true);
+                if (is_array($j)) {
+                    foreach ($j as $k => $v) {
+                        $this->offsetMap[mb_strtolower((string) $k)] = (int) $v;
+                    }
+                }
+            }
+        }
+        return $this->offsetMap;
+    }
+
+    private function printedPageFor(array $p, string $full): ?int
+    {
+        $pn = (int) $p['page_number'];
+        $byMap = $this->printedByOffset((int) $p['grade'], (string) $p['subject'], $pn);
+        if ($byMap !== null) return $byMap;
+        if (isset($this->loadOffsetMap()[((int) $p['grade']) . '|' . mb_strtolower((string) $p['subject'])])) {
+            return null; // known book, but this is front matter (cover / contents)
+        }
+
+        // Unknown book: trust a lone page number printed at the very top/bottom of the page text.
+        $lines = array_values(array_filter(array_map('trim', preg_split('/\r?\n/', $full)), fn($l) => $l !== ''));
+        $cands = array_merge(array_slice($lines, 0, 2), array_slice($lines, -2));
+        foreach ($cands as $l) {
+            if (preg_match('/^[\-\x{2013}\x{2014}\s]*(\d{1,3})[\-\x{2013}\x{2014}\s]*$/u', $l, $m)) {
+                $n = (int) $m[1];
+                $off = $pn - $n;
+                if ($n >= 1 && $off >= 0 && $off <= 30) return $n;
+            }
+        }
+        return null;
+    }
+
+    private function formatPageRefs(array $pages, string $question = '', string $resolvedTopic = '', string $answer = '', bool $forceFull = false): array
     {
         $db = $this->openDb();
         $fullStmt = $db
@@ -1842,14 +2387,9 @@ PROMPT;
 
         $out = [];
         foreach (array_values($pages) as $idx => $p) {
-            $rel = ltrim(str_replace('\\', '/', (string) ($p['image_path'] ?? '')), '/');
-
-            // Hosted servers (Render) do not hold the 1.75 GB image folder locally.
-            // The page-image endpoint redirects to the repo copy, so a page that is
-            // indexed ALWAYS has an image URL; never hide the book page just because
-            // the file is missing on this machine.
-            $hasImg = true;
-
+            // Hosted servers (Render) do not hold the 1.75 GB image folder locally. The
+            // page-image endpoint redirects to the repo copy, so an indexed page ALWAYS
+            // has an image URL.
             $full = (string) ($p['content_preview'] ?? '');
             if ($fullStmt) {
                 try {
@@ -1860,20 +2400,26 @@ PROMPT;
                     // keep preview
                 }
             }
-            [$cropTop, $cropBottom, $confident] = $this->computeSmartCrop($full, $question, $resolvedTopic);
+            if ($forceFull) {
+                [$cropTop, $cropBottom, $confident] = [0.0, 1.0, false];
+            } else {
+                [$cropTop, $cropBottom, $confident] = $this->computeSmartCrop($full, $question, $resolvedTopic, $answer);
+            }
+            $printed = $this->printedPageFor($p, $full);
 
             $out[] = [
                 'source_id'           => $idx + 1,
                 'grade'               => $p['grade'],
                 'subject'             => $p['subject'],
                 'page_number'         => $p['page_number'],
-                'printed_page_number' => ($p['page_number'] >= 12) ? ($p['page_number'] - 11) : $p['page_number'],
+                'printed_page_number' => $printed,
                 'chapter'             => $p['chapter'],
                 'preview'             => $p['content_preview'],
                 'crop_top'            => $cropTop,
                 'crop_bottom'         => $cropBottom,
                 'crop_confident'      => $confident,
-                'has_image'           => $hasImg,
+                'show_full'           => $forceFull,
+                'has_image'           => true,
                 'image_url'           => url('/api/ai/textbook/page-image/' . $p['grade'] . '/' . rawurlencode((string) $p['subject']) . '/' . $p['page_number']),
             ];
         }
@@ -1906,23 +2452,87 @@ PROMPT;
                 'response'          => $this->generateQuizFromPages($pages, $resolvedTopic ?: 'this topic'),
                 'provider'          => 'ፊደልሊንክ AI Textbook Tutor',
                 'pages'             => [],
+                'intent'            => $intent,
                 'suggested_actions' => ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'],
             ]);
         }
 
-        // No ready-made answers (Tesfa's rule): AI could not answer, so
-        // say so honestly and show the textbook pages found.
+        // The AI providers are down/busy. Do not leave the student with nothing: show the most
+        // relevant lines straight from the textbook page (real book text, not invented).
         $first = $pages[0];
+        if ($intent === 'page_explain') {
+            $excerpt = trim((string) ($first['content_preview'] ?? ''));
+            if (mb_strlen($excerpt) > 1800) $excerpt = mb_substr($excerpt, 0, 1800) . '…';
+        } else {
+            $excerpt = $this->extractExcerpt((string) ($first['content_preview'] ?? ''), $question . ' ' . $resolvedTopic);
+        }
+        $printed = $this->printedPageFor($first, (string) ($first['content_preview'] ?? ''));
+        $pgLabel = $printed !== null ? "page {$printed}" : "PDF page {$first['page_number']}";
         $msg = $language === 'am'
-            ? "ይቅርታ፣ AI አሁን መልስ ማዘጋጀት አልቻለም። ከ{$first['grade']}ኛ ክፍል {$first['subject']} መጽሐፍ የተገኙትን ገጾች ከታች አሳይቻለሁ — እባክህ እንደገና ጠይቅ።"
-            : "Sorry, the AI could not prepare an answer right now. I found the Grade {$first['grade']} {$first['subject']} textbook pages below — please ask again in a moment.";
+            ? "⏳ AI አሁን ስራ በዝቶበታል፣ ስለዚህ ከ{$first['grade']}ኛ ክፍል {$first['subject']} መጽሐፍ ({$pgLabel}) በጣም ተዛማጅ የሆነውን ጽሑፍ ከዚህ በታች አሳይቻለሁ።\n\n> " . str_replace("\n", "\n> ", $excerpt) . "\n\nትክክለኛውን ገጽ ከታች ይመልከቱ። ከጥቂት ጊዜ በኋላ እንደገና ከጠየቁ ሙሉ ማብራሪያ ይሰጣል።"
+            : "⏳ The AI helper is busy right now, so here is the most relevant text straight from your Grade {$first['grade']} {$first['subject']} textbook ({$pgLabel}):\n\n> " . str_replace("\n", "\n> ", $excerpt) . "\n\nOpen the page below to see it in the book. Ask again in a minute for a full explanation.";
         return response()->json([
             'success'           => true,
-            'response'          => $msg,
-            'provider'          => 'ፊደልሊንክ AI',
-            'pages'             => $this->formatPageRefs($pages),
+            'response'          => $this->injectSourceTags($intent, $msg, count($pages)),
+            'provider'          => 'ፊደልሊንክ AI (Textbook text)',
+            'pages'             => $this->formatPageRefs($pages, $question, $resolvedTopic, '', $intent === 'page_explain'),
+            'grades'            => [(int) $first['grade']],
+            'intent'            => $intent,
             'suggested_actions' => ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'],
         ]);
+    }
+
+    /** Pick the few lines of a page that best match the question (plain keyword scoring). */
+    private function extractExcerpt(string $content, string $query): string
+    {
+        $lines = array_values(array_filter(array_map('trim', preg_split('/\r?\n/', $content)), fn($l) => $l !== ''));
+        if (empty($lines)) return '';
+        $words = [];
+        foreach (preg_split('/\s+/u', mb_strtolower($query)) as $w) {
+            $w = preg_replace('/[^\p{L}\p{N}]/u', '', $w);
+            if (mb_strlen($w) >= 3) $words[$w] = true;
+        }
+        $words = array_keys($words);
+        $bestI = 0; $best = -1;
+        foreach ($lines as $i => $l) {
+            $low = mb_strtolower($l);
+            $sc = 0;
+            foreach ($words as $w) if (mb_strpos($low, $w) !== false) $sc++;
+            if ($sc > $best) { $best = $sc; $bestI = $i; }
+        }
+        $chunk = array_slice($lines, $bestI, 7);
+        $text = implode("\n", $chunk);
+        return mb_strlen($text) > 900 ? mb_substr($text, 0, 900) . '…' : $text;
+    }
+
+    /** Fill-in-the-blank questions built from sentences of the page text (works without any AI). */
+    private function offlineQuiz(array $pages): string
+    {
+        $items = [];
+        foreach (array_slice($pages, 0, 3) as $p) {
+            $bookPg = $this->printedPageFor($p, (string) ($p['content_preview'] ?? '')) ?? $p['page_number'];
+            $text = preg_replace('/\s+/u', ' ', (string) ($p['content_preview'] ?? ''));
+            foreach (preg_split('/(?<=[.?!])\s+/u', $text) as $sent) {
+                $sent = trim($sent);
+                $len = mb_strlen($sent);
+                if ($len < 50 || $len > 220 || substr_count($sent, ' ') < 6) continue;
+                if (!preg_match_all('/\b[A-Za-z]{7,}\b/', $sent, $m) || empty($m[0])) continue;
+                $word = $m[0][0];
+                foreach ($m[0] as $w) if (strlen($w) > strlen($word)) $word = $w;
+                $blank = preg_replace('/\b' . preg_quote($word, '/') . '\b/', '_______', $sent, 1);
+                $items[] = [$blank, $word, $bookPg];
+                if (count($items) >= 5) break 2;
+            }
+        }
+        if (count($items) < 2) return '';
+        $q = "Fill in the missing word (from your textbook):\n\n";
+        $a = "\n### 💡 Answer Key\n";
+        foreach ($items as $i => [$blank, $word, $pg]) {
+            $n = $i + 1;
+            $q .= "{$n}. {$blank}\n\n";
+            $a .= "{$n}. **{$word}** (book page {$pg})\n";
+        }
+        return $q . $a;
     }
 
     private function generateQuizFromPages(array $pages, string $topic): string
@@ -1933,9 +2543,10 @@ PROMPT;
 
         $contextParts = [];
         foreach ($pages as $i => $page) {
+            $bookPg = $this->printedPageFor($page, (string) ($page['content_preview'] ?? '')) ?? $page['page_number'];
             $contextParts[] = sprintf(
-                "[Source %d] Grade %d %s, Page %d:\n%s",
-                $i + 1, $page['grade'], $page['subject'], $page['page_number'],
+                "[Source %d] Grade %d %s, book page %s:\n%s",
+                $i + 1, $page['grade'], $page['subject'], $bookPg,
                 $page['content_preview'] ?? ''
             );
         }
@@ -1959,10 +2570,15 @@ PROMPT;
             Log::warning('Quiz generation failed: ' . $e->getMessage());
         }
 
-        $pageList = implode(', ', array_map(fn($pg) => "page {$pg['page_number']}", $pages));
+        // AI is busy: build a fill-in-the-blank quiz straight from the real page text.
+        $offline = $this->offlineQuiz($pages);
+        if ($offline !== '') {
+            return "### 📝 Practice Quiz — Grade {$grade} {$subject} ({$topic})\n\n" . $offline;
+        }
+        $pageList = implode(', ', array_map(fn($pg) => 'page ' . ($this->printedPageFor($pg, (string) ($pg['content_preview'] ?? '')) ?? $pg['page_number']), $pages));
         return "### 📝 Practice Quiz — Grade {$grade} {$subject} ({$topic})\n\n"
-            . "I found the right textbook pages ({$pageList}) below, but I could not prepare the quiz questions right now. "
-            . "Please ask again in a moment — or read the pages and try the exercises on them.";
+            . "I found the right textbook pages ({$pageList}) but could not prepare the quiz questions right now. "
+            . "Please ask again in a moment.";
     }
 
     private function formatQuestionStatement(string $q): string

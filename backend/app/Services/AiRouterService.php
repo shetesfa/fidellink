@@ -29,6 +29,9 @@ class AiRouterService
         $context = $options['context'] ?? [];
         $language = $options['language'] ?? 'en';
         $userId = $options['user_id'] ?? null;
+        // Optional page images [['mime' => 'image/jpeg', 'data' => base64], ...]. Only vision-capable
+        // providers (Gemini) use them; text-only providers just ignore them.
+        $images = $options['images'] ?? [];
 
         if ($language === 'am' || preg_match('/[\x{1200}-\x{137F}]/u', $prompt)) {
             $systemPrompt = "You must respond ONLY in Amharic (አማርኛ). " . $systemPrompt;
@@ -83,7 +86,7 @@ class AiRouterService
 
             try {
                 $handler = $this->handlers[$key];
-                $response = $this->$handler($messages, $systemPrompt, $provider->model_name);
+                $response = $this->$handler($messages, $systemPrompt, $provider->model_name, $images);
 
                 if ($response) {
                     $this->trackUsage($key, $userId);
@@ -108,11 +111,16 @@ class AiRouterService
         ];
     }
 
-    private function callGemini(array $messages, string $system, ?string $model): ?string
+    private function callGemini(array $messages, string $system, ?string $model, array $images = []): ?string
     {
         $key = config('services.gemini.api_key');
         $primary = $model ?: config('services.gemini.model', 'gemini-flash-lite-latest');
-        $candidates = array_values(array_unique(['gemini-flash-lite-latest', $primary]));
+        // Best quality first, then the lighter/faster model. Retired 1.5 models (still the default in
+        // the old seeder) would only waste a request, so they are skipped.
+        $candidates = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+        if ($primary && !str_starts_with($primary, 'gemini-1.5') && !in_array($primary, $candidates, true)) {
+            $candidates[] = $primary;
+        }
 
         $contents = [];
         foreach ($messages as $msg) {
@@ -122,10 +130,27 @@ class AiRouterService
             ];
         }
 
+        // Attach the textbook page images to the last user message so the model can SEE
+        // diagrams, tables and formulas instead of relying on OCR text only.
+        $contentsWithImages = $contents;
+        if (!empty($images) && !empty($contentsWithImages)) {
+            $li = count($contentsWithImages) - 1;
+            foreach ($images as $img) {
+                if (empty($img['data'])) continue;
+                $contentsWithImages[$li]['parts'][] = [
+                    'inline_data' => [
+                        'mime_type' => $img['mime'] ?? 'image/jpeg',
+                        'data' => $img['data'],
+                    ],
+                ];
+            }
+        }
+
         foreach ($candidates as $candidateModel) {
+            $useImages = !empty($images) && !str_starts_with($candidateModel, 'gemma-');
             $payload = [
-                'contents' => $contents,
-                'generationConfig' => ['temperature' => 0.4, 'maxOutputTokens' => 1536],
+                'contents' => $useImages ? $contentsWithImages : $contents,
+                'generationConfig' => ['temperature' => 0.4, 'maxOutputTokens' => 4096],
             ];
             if (!str_starts_with($candidateModel, 'gemma-')) {
                 $payload['system_instruction'] = ['parts' => [['text' => $system]]];
@@ -133,22 +158,28 @@ class AiRouterService
                 $payload['contents'][0]['parts'][0]['text'] = $system . "\n\n" . $payload['contents'][0]['parts'][0]['text'];
             }
 
-            $response = Http::withHeaders([
-                'X-goog-api-key' => $key,
-                'Content-Type' => 'application/json',
-            ])->timeout(12)->post(
-                "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent",
-                $payload
-            );
+            try {
+                // 12s was too short for long textbook prompts. 28s, and a timeout on
+                // one model no longer stops the next model from being tried.
+                $response = Http::withHeaders([
+                    'X-goog-api-key' => $key,
+                    'Content-Type' => 'application/json',
+                ])->timeout(!empty($images) ? 40 : 28)->post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent",
+                    $payload
+                );
 
-            if ($response->successful()) {
-                $data = $response->json();
-                $text = $data['candidates'][0]['content']['parts'][0]['text'] ?? null;
-                if (!empty($text)) {
-                    return $text;
+                if ($response->successful()) {
+                    $data = $response->json();
+                    $text = $data['candidates'][0]['content']['parts'][0]['text'] ?? null;
+                    if (!empty($text)) {
+                        return $text;
+                    }
+                } else {
+                    Log::warning("Gemini API ({$candidateModel}) error ({$response->status()}): " . $response->body());
                 }
-            } else {
-                Log::warning("Gemini API ({$candidateModel}) error ({$response->status()}): " . $response->body());
+            } catch (\Exception $e) {
+                Log::warning("Gemini API ({$candidateModel}) exception: " . $e->getMessage());
             }
         }
 
