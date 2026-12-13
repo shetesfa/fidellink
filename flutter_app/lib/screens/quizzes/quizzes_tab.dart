@@ -7,6 +7,7 @@ import '../../l10n/app_localizations.dart';
 import '../../models/quiz.dart';
 import '../../providers/auth_provider.dart';
 import 'create_quiz_screen.dart';
+import '../../widgets/app_widgets.dart';
 
 class QuizzesTab extends StatefulWidget {
   final int classId;
@@ -141,7 +142,7 @@ class _TeacherQuizAnalyticsScreenState extends State<TeacherQuizAnalyticsScreen>
     final stats = _analytics?['stats'] as Map<String, dynamic>? ?? {};
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Quiz Results & Student Scores')),
+      appBar: gradientAppBar(title: const Text('Quiz Results & Student Scores')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -293,7 +294,7 @@ class _TakeQuizScreenState extends State<TakeQuizScreen> {
     if (_result != null) {
       final percentage = _result!['percentage'] ?? _result!['score'];
       return Scaffold(
-        appBar: AppBar(title: const Text('Result')),
+        appBar: gradientAppBar(title: const Text('Result')),
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -316,7 +317,7 @@ class _TakeQuizScreenState extends State<TakeQuizScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: gradientAppBar(
         title: const Text('Take Quiz'),
         actions: [
           if (widget.timeLimitMinutes != null)

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
 import 'study_room_chat_screen.dart';
+import '../../widgets/app_widgets.dart';
+import '../../core/app_theme.dart';
 
 class StudyRoomsScreen extends StatefulWidget {
   const StudyRoomsScreen({super.key});
@@ -150,26 +152,19 @@ class _StudyRoomsScreenState extends State<StudyRoomsScreen> with SingleTickerPr
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        title: const Text('Study Rooms', style: TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: const Color(0xFF7C3AED),
-        foregroundColor: Colors.white,
+      appBar: gradientAppBar(
+        title: const Text('Study Rooms'),
         actions: [
           IconButton(icon: const Icon(Icons.vpn_key_outlined), tooltip: 'Join by code', onPressed: _joinByCode),
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
         ],
-        bottom: TabBar(
+        bottom: gradientTabBar(
           controller: _tabController,
-          indicatorColor: Colors.white,
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white60,
           tabs: const [Tab(text: 'My Rooms'), Tab(text: 'Public Rooms')],
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _createRoom,
-        backgroundColor: const Color(0xFF7C3AED),
-        foregroundColor: Colors.white,
         icon: const Icon(Icons.add),
         label: const Text('Create Room'),
       ),
@@ -194,17 +189,9 @@ class _StudyRoomsScreenState extends State<StudyRoomsScreen> with SingleTickerPr
 
   Widget _buildRoomsList(List<Map<String, dynamic>> rooms) {
     if (rooms.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Text('📚', style: TextStyle(fontSize: 64)),
-            const SizedBox(height: 16),
-            const Text('No study rooms yet', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Text('Create one or join with a code', style: TextStyle(color: Colors.grey.shade600)),
-          ],
-        ),
+      return const EmptyState(
+        icon: Icons.menu_book_rounded,
+        message: 'No study rooms yet\nCreate one or join with a code',
       );
     }
 
@@ -219,24 +206,21 @@ class _StudyRoomsScreenState extends State<StudyRoomsScreen> with SingleTickerPr
           final memberCount = room['member_count'] as int? ?? 0;
           final isMember = room['is_member'] as bool? ?? false;
 
-          return Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(16),
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: SoftCard(
+              padding: const EdgeInsets.all(16),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => StudyRoomChatScreen(roomId: room['id'] as int, roomName: room['name'] as String)),
               ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
+              child: Row(
                   children: [
                     Container(
                       width: 52,
                       height: 52,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(colors: [Color(0xFF7C3AED), Color(0xFF06B6D4)]),
-                        borderRadius: BorderRadius.circular(14),
+                        gradient: AppGradients.brand,
+                        borderRadius: BorderRadius.circular(16),
                       ),
                       child: const Icon(Icons.groups_2_outlined, color: Colors.white, size: 26),
                     ),
@@ -285,7 +269,6 @@ class _StudyRoomsScreenState extends State<StudyRoomsScreen> with SingleTickerPr
                       ),
                   ],
                 ),
-              ),
             ),
           );
         },

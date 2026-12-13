@@ -96,50 +96,50 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: AppBar(title: const Text('Reset password')),
-      body: GradientBackground(child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      appBar: AppBar(),
+      body: GradientBackground(
+        child: SafeArea(
+          child: AuthLayout(
+            title: _codeSent ? 'Check your email' : 'Forgot password?',
+            subtitle: _codeSent
+                ? 'Enter the reset code we emailed you and choose a new password.'
+                : 'No problem. Enter your email and we will send you a reset code.',
+            icon: _codeSent ? Icons.mark_email_unread_rounded : Icons.lock_reset_rounded,
+            footer: TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Back to login', style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
             children: [
               TextField(
                 controller: _emailController,
                 enabled: !_codeSent,
                 keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'Email', border: OutlineInputBorder()),
+                decoration: const InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.email_outlined)),
               ),
               if (_codeSent) ...[
                 const SizedBox(height: 16),
                 TextField(
                   controller: _tokenController,
-                  decoration: const InputDecoration(labelText: 'Reset code from email', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'Reset code from email', prefixIcon: Icon(Icons.pin_outlined)),
                 ),
                 const SizedBox(height: 16),
                 TextField(
                   controller: _passwordController,
                   obscureText: true,
-                  decoration: const InputDecoration(labelText: 'New password', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'New password', prefixIcon: Icon(Icons.lock_outline)),
                 ),
               ],
-              if (_message != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _message!,
-                  style: TextStyle(color: _isError ? Colors.red : Colors.green),
-                ),
-              ],
-              const SizedBox(height: 16),
-              FilledButton(
+              const SizedBox(height: 20),
+              if (_message != null) StatusBanner(message: _message!, isError: _isError),
+              GradientButton(
                 onPressed: _isLoading ? null : (_codeSent ? _reset : _sendCode),
-                child: _isLoading
-                    ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                    : Text(_codeSent ? 'Reset password' : 'Send reset code'),
+                loading: _isLoading,
+                child: Text(_codeSent ? 'Reset password' : 'Send reset code'),
               ),
             ],
           ),
         ),
-      )),
+      ),
     );
   }
 }

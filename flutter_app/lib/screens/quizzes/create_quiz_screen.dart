@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/app_widgets.dart';
 
 class CreateQuizScreen extends StatefulWidget {
   final int classId;
@@ -169,7 +170,7 @@ class _CreateQuizScreenState extends State<CreateQuizScreen> {
 
     if (!isTeacher) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Create Quiz')),
+        appBar: gradientAppBar(title: const Text('Create Quiz')),
         body: const Center(child: Text('Only teachers can create quizzes.')),
       );
     }

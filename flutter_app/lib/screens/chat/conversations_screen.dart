@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
 import 'chat_screen.dart';
 import 'create_group_dialog.dart';
+import '../../core/app_theme.dart';
+import '../../widgets/app_widgets.dart';
 
 class ConversationsScreen extends StatefulWidget {
   const ConversationsScreen({super.key});
@@ -153,7 +155,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: gradientAppBar(
           title: const Text('Messages & Groups'),
           actions: [
             IconButton(
@@ -167,8 +169,8 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
               onPressed: _showJoinGroupDialog,
             ),
           ],
-          bottom: const TabBar(
-            tabs: [
+          bottom: gradientTabBar(
+            tabs: const [
               Tab(icon: Icon(Icons.person_outline), text: 'Direct Messages'),
               Tab(icon: Icon(Icons.groups_outlined), text: 'Groups'),
             ],
@@ -223,20 +225,23 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                     onRefresh: _load,
                     child: directMessages.isEmpty
                         ? ListView(
-                            padding: const EdgeInsets.all(32),
                             children: [
-                              const Center(child: Text('No direct messages yet. Search users to start chatting!')),
-                              const SizedBox(height: 16),
-                              Center(
-                                child: OutlinedButton.icon(
-                                  onPressed: _showSearchUserDialog,
-                                  icon: const Icon(Icons.person_search),
-                                  label: const Text('Find People'),
+                              SizedBox(
+                                height: 420,
+                                child: EmptyState(
+                                  icon: Icons.chat_bubble_outline_rounded,
+                                  message: 'No direct messages yet.\nSearch users to start chatting!',
+                                  action: OutlinedButton.icon(
+                                    onPressed: _showSearchUserDialog,
+                                    icon: const Icon(Icons.person_search),
+                                    label: const Text('Find People'),
+                                  ),
                                 ),
                               ),
                             ],
                           )
                         : ListView.builder(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                             itemCount: directMessages.length,
                             itemBuilder: (context, index) {
                               final c = directMessages[index];
@@ -244,13 +249,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                               final lastBody = c['last_message']?['body'] ?? '';
                               final unread = c['unread_count'] ?? 0;
 
-                              return ListTile(
-                                leading: const CircleAvatar(child: Icon(Icons.person)),
-                                title: Text(name),
-                                subtitle: Text(lastBody, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                trailing: unread > 0
-                                    ? CircleAvatar(radius: 12, backgroundColor: Colors.deepPurple, child: Text('$unread', style: const TextStyle(color: Colors.white, fontSize: 12)))
-                                    : null,
+                              return _ConversationTile(
+                                name: name,
+                                lastBody: '$lastBody',
+                                unread: unread is int ? unread : int.tryParse('$unread') ?? 0,
+                                isGroup: false,
                                 onTap: () => Navigator.of(context)
                                     .push(MaterialPageRoute(
                                       builder: (_) => ChatScreen(
@@ -268,32 +271,38 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                     onRefresh: _load,
                     child: groupChats.isEmpty
                         ? ListView(
-                            padding: const EdgeInsets.all(32),
                             children: [
-                              const Center(child: Text('No group chats yet. Join or create a group!')),
-                              const SizedBox(height: 16),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  OutlinedButton.icon(
-                                    onPressed: _showJoinGroupDialog,
-                                    icon: const Icon(Icons.vpn_key),
-                                    label: const Text('Join Code'),
+                              SizedBox(
+                                height: 420,
+                                child: EmptyState(
+                                  icon: Icons.groups_rounded,
+                                  message: 'No group chats yet.\nJoin or create a group!',
+                                  action: Wrap(
+                                    spacing: 12,
+                                    runSpacing: 8,
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      OutlinedButton.icon(
+                                        onPressed: _showJoinGroupDialog,
+                                        icon: const Icon(Icons.vpn_key),
+                                        label: const Text('Join Code'),
+                                      ),
+                                      FilledButton.icon(
+                                        onPressed: () async {
+                                          final created = await showDialog<bool>(context: context, builder: (_) => const CreateGroupDialog());
+                                          if (created == true) _load();
+                                        },
+                                        icon: const Icon(Icons.add),
+                                        label: const Text('New Group'),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 12),
-                                  FilledButton.icon(
-                                    onPressed: () async {
-                                      final created = await showDialog<bool>(context: context, builder: (_) => const CreateGroupDialog());
-                                      if (created == true) _load();
-                                    },
-                                    icon: const Icon(Icons.add),
-                                    label: const Text('New Group'),
-                                  ),
-                                ],
+                                ),
                               ),
                             ],
                           )
                         : ListView.builder(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                             itemCount: groupChats.length,
                             itemBuilder: (context, index) {
                               final c = groupChats[index];
@@ -301,13 +310,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                               final lastBody = c['last_message']?['body'] ?? '';
                               final unread = c['unread_count'] ?? 0;
 
-                              return ListTile(
-                                leading: const CircleAvatar(child: Icon(Icons.groups)),
-                                title: Text(name),
-                                subtitle: Text(lastBody, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                trailing: unread > 0
-                                    ? CircleAvatar(radius: 12, backgroundColor: Colors.deepPurple, child: Text('$unread', style: const TextStyle(color: Colors.white, fontSize: 12)))
-                                    : null,
+                              return _ConversationTile(
+                                name: '$name',
+                                lastBody: '$lastBody',
+                                unread: unread is int ? unread : int.tryParse('$unread') ?? 0,
+                                isGroup: true,
                                 onTap: () => Navigator.of(context)
                                     .push(MaterialPageRoute(
                                       builder: (_) => ChatScreen(
@@ -322,6 +329,87 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                   ),
                 ],
               ),
+      ),
+    );
+  }
+}
+
+class _ConversationTile extends StatelessWidget {
+  final String name;
+  final String lastBody;
+  final int unread;
+  final bool isGroup;
+  final VoidCallback onTap;
+  const _ConversationTile({
+    required this.name,
+    required this.lastBody,
+    required this.unread,
+    required this.isGroup,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: SoftCard(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        radius: 20,
+        onTap: onTap,
+        child: Row(
+          children: [
+            isGroup
+                ? Container(
+                    width: 50,
+                    height: 50,
+                    decoration: BoxDecoration(
+                      gradient: AppGradients.ocean,
+                      borderRadius: BorderRadius.circular(17),
+                    ),
+                    child: const Icon(Icons.groups_rounded, color: Colors.white),
+                  )
+                : GradientAvatar(label: name, size: 50),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w700,
+                      fontSize: 15.5,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    lastBody.isEmpty ? 'No messages yet' : lastBody,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: unread > 0 ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (unread > 0)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  gradient: AppGradients.brand,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '$unread',
+                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

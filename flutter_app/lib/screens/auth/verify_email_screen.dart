@@ -78,35 +78,30 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: AppBar(title: const Text('Verify your email')),
-      body: GradientBackground(child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      appBar: AppBar(),
+      body: GradientBackground(
+        child: SafeArea(
+          child: AuthLayout(
+            title: 'Verify your email',
+            subtitle: 'We sent a 6-digit code to ${widget.email}. Enter it below to activate your account.',
+            icon: Icons.mark_email_unread_rounded,
             children: [
-              Text('We sent a 6-digit code to ${widget.email}. Enter it below.',
-                  style: Theme.of(context).textTheme.bodyLarge),
-              const SizedBox(height: 24),
               TextField(
                 controller: _otpController,
                 keyboardType: TextInputType.number,
                 maxLength: 6,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 28, letterSpacing: 8),
-                decoration: const InputDecoration(counterText: '', border: OutlineInputBorder()),
+                style: const TextStyle(fontSize: 28, letterSpacing: 10, fontWeight: FontWeight.w800),
+                decoration: const InputDecoration(counterText: '', hintText: '------'),
               ),
-              if (_errorMessage != null) ...[
-                const SizedBox(height: 8),
-                Text(_errorMessage!, style: const TextStyle(color: Colors.red)),
-              ],
-              const SizedBox(height: 16),
-              FilledButton(
+              const SizedBox(height: 8),
+              if (_errorMessage != null) StatusBanner(message: _errorMessage!),
+              GradientButton(
                 onPressed: _isLoading ? null : _handleVerify,
-                child: _isLoading
-                    ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Text('Verify'),
+                loading: _isLoading,
+                child: const Text('Verify'),
               ),
+              const SizedBox(height: 8),
               TextButton(
                 onPressed: _isResending ? null : _resendCode,
                 child: Text(_isResending ? 'Sending code...' : 'Resend code'),
@@ -114,7 +109,7 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
             ],
           ),
         ),
-      )),
+      ),
     );
   }
 }

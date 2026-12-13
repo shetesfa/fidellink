@@ -11,6 +11,7 @@ import 'class_qr_dialog.dart';
 import 'announcements_tab.dart';
 import 'progress_tab.dart';
 import 'students_tab.dart';
+import '../../widgets/app_widgets.dart';
 
 class ClassDetailScreen extends StatelessWidget {
   final SchoolClass schoolClass;
@@ -30,9 +31,9 @@ class ClassDetailScreen extends StatelessWidget {
     return DefaultTabController(
       length: 6,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: gradientAppBar(
           title: Text(schoolClass.name),
-          bottom: TabBar(isScrollable: true, tabs: [
+          bottom: gradientTabBar(isScrollable: true, tabs: [
             Tab(text: l10n.lessons),
             Tab(text: l10n.assignments),
             Tab(text: l10n.quizzes),

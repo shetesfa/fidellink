@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import '../../core/api_client.dart';
 import '../../core/local_database.dart';
+import '../../widgets/app_widgets.dart';
+import '../../core/app_theme.dart';
 
 class PastExamsScreen extends StatefulWidget {
   const PastExamsScreen({super.key});
@@ -180,10 +182,8 @@ class _PastExamsScreenState extends State<PastExamsScreen> {
         : _exams;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: gradientAppBar(
         title: const Text('Past National & Model Exams'),
-        backgroundColor: const Color(0xFF7C3AED),
-        foregroundColor: Colors.white,
         actions: [
           FilterChip(
             label: Text(
@@ -267,7 +267,7 @@ class _PastExamsScreenState extends State<PastExamsScreen> {
                         ),
                       )
                     : displayed.isEmpty
-                        ? const Center(child: Text('No exams found for this filter.'))
+                        ? const EmptyState(icon: Icons.quiz_rounded, message: 'No exams found for this filter.')
                         : ListView.builder(
                             padding: const EdgeInsets.all(12),
                             itemCount: displayed.length,
@@ -280,16 +280,20 @@ class _PastExamsScreenState extends State<PastExamsScreen> {
 
                               return Card(
                                 child: ListTile(
-                                  leading: CircleAvatar(
-                                    backgroundColor: isReal
-                                        ? const Color(0xFF7C3AED).withValues(alpha: 0.15)
-                                        : const Color(0xFF0891B2).withValues(alpha: 0.15),
+                                  leading: Container(
+                                    width: 46,
+                                    height: 46,
+                                    decoration: BoxDecoration(
+                                      gradient: isReal ? AppGradients.brand : AppGradients.ocean,
+                                      borderRadius: BorderRadius.circular(15),
+                                    ),
+                                    alignment: Alignment.center,
                                     child: Text(
                                       'G${ex['grade']}',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: isReal ? const Color(0xFF7C3AED) : const Color(0xFF0891B2),
-                                        fontSize: 12,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        color: Colors.white,
+                                        fontSize: 13,
                                       ),
                                     ),
                                   ),
@@ -435,13 +439,11 @@ class _TakePastExamScreenState extends State<_TakePastExamScreen> {
     final pct = _gradable > 0 ? ((_score / _gradable) * 100).round() : 0;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: gradientAppBar(
         title: Text(
           (widget.exam['title'] ?? 'Exam').toString(),
-          style: const TextStyle(fontSize: 15),
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
         ),
-        backgroundColor: const Color(0xFF7C3AED),
-        foregroundColor: Colors.white,
         actions: [
           if (!_submitted)
             Center(

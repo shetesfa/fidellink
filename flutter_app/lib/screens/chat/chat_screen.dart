@@ -9,6 +9,7 @@ import '../../core/connectivity_service.dart';
 import '../../core/realtime_service.dart';
 import '../../models/message.dart';
 import 'group_info_screen.dart';
+import '../../widgets/app_widgets.dart';
 
 class ChatScreen extends StatefulWidget {
   final String title;
@@ -231,7 +232,7 @@ class _ChatScreenState extends State<ChatScreen> {
     return ChangeNotifierProvider.value(
       value: _chatProvider,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: gradientAppBar(
           title: Text(widget.title),
           actions: [
             if (widget.groupId != null)

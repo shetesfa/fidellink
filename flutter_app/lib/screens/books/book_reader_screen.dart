@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
 import '../../core/api_config.dart';
 import '../../core/local_database.dart';
+import '../../widgets/app_widgets.dart';
+import '../../core/app_theme.dart';
 
 class BookReaderScreen extends StatefulWidget {
   final int? initialGrade;
@@ -355,10 +357,8 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
         : _books;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: gradientAppBar(
         title: const Text('Textbook Library'),
-        backgroundColor: const Color(0xFF7C3AED),
-        foregroundColor: Colors.white,
         actions: [
           FilterChip(
             label: Text(
@@ -451,12 +451,11 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
                         ),
                       )
                     : displayedBooks.isEmpty
-                        ? Center(
-                            child: Text(
-                              _downloadedOnly
-                                  ? 'No downloaded books yet. Download any book to read it.'
-                                  : 'No textbooks found for this selection.',
-                            ),
+                        ? EmptyState(
+                            icon: Icons.menu_book_rounded,
+                            message: _downloadedOnly
+                                ? 'No downloaded books yet.\nDownload any book to read it offline.'
+                                : 'No textbooks found for this selection.',
                           )
                         : ListView.builder(
                             padding: const EdgeInsets.all(12),
@@ -474,15 +473,17 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
 
                               return Card(
                                 child: ListTile(
-                                  leading: CircleAvatar(
-                                    backgroundColor: isDownloaded
-                                        ? const Color(0xFF059669).withValues(alpha: 0.15)
-                                        : const Color(0xFF7C3AED).withValues(alpha: 0.15),
+                                  leading: Container(
+                                    width: 46,
+                                    height: 46,
+                                    decoration: BoxDecoration(
+                                      gradient: isDownloaded ? AppGradients.ocean : AppGradients.brand,
+                                      borderRadius: BorderRadius.circular(15),
+                                    ),
                                     child: Icon(
-                                      isDownloaded ? Icons.offline_pin : Icons.menu_book,
-                                      color: isDownloaded
-                                          ? const Color(0xFF059669)
-                                          : const Color(0xFF7C3AED),
+                                      isDownloaded ? Icons.offline_pin_rounded : Icons.menu_book_rounded,
+                                      color: Colors.white,
+                                      size: 24,
                                     ),
                                   ),
                                   title: Text(

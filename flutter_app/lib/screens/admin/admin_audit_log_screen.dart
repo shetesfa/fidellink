@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
 import '../../l10n/app_localizations.dart';
+import '../../widgets/app_widgets.dart';
 
 class AdminAuditLogScreen extends StatefulWidget {
   const AdminAuditLogScreen({super.key});
@@ -33,7 +34,7 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(AppLocalizations.of(context)!.auditLog)),
+      appBar: gradientAppBar(title: Text(AppLocalizations.of(context)!.auditLog)),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(

@@ -217,3 +217,292 @@ class BrandBadge extends StatelessWidget {
     );
   }
 }
+
+/// Brand-gradient background used behind an AppBar (flexibleSpace).
+class GradientFlexibleSpace extends StatelessWidget {
+  const GradientFlexibleSpace({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(gradient: AppGradients.brand),
+    );
+  }
+}
+
+/// AppBar with the brand gradient and white text/icons. Drop-in for AppBar(...).
+AppBar gradientAppBar({
+  required Widget title,
+  List<Widget>? actions,
+  PreferredSizeWidget? bottom,
+  Widget? leading,
+}) {
+  return AppBar(
+    title: title,
+    actions: actions,
+    bottom: bottom,
+    leading: leading,
+    backgroundColor: Colors.transparent,
+    foregroundColor: Colors.white,
+    flexibleSpace: const GradientFlexibleSpace(),
+    iconTheme: const IconThemeData(color: Colors.white),
+    actionsIconTheme: const IconThemeData(color: Colors.white),
+    titleTextStyle: const TextStyle(
+      color: Colors.white,
+      fontSize: 20,
+      fontWeight: FontWeight.w800,
+    ),
+  );
+}
+
+/// TabBar for use inside [gradientAppBar] (white labels and indicator).
+TabBar gradientTabBar({
+  required List<Widget> tabs,
+  bool isScrollable = false,
+  TabController? controller,
+}) {
+  return TabBar(
+    controller: controller,
+    tabs: tabs,
+    isScrollable: isScrollable,
+    tabAlignment: isScrollable ? TabAlignment.start : null,
+    labelColor: Colors.white,
+    unselectedLabelColor: Colors.white70,
+    indicator: UnderlineTabIndicator(
+      borderSide: const BorderSide(color: Colors.white, width: 3),
+      borderRadius: BorderRadius.circular(3),
+    ),
+  );
+}
+
+/// Friendly empty-state block (icon + message + optional action).
+class EmptyState extends StatelessWidget {
+  final IconData icon;
+  final String message;
+  final Widget? action;
+  const EmptyState({super.key, required this.icon, required this.message, this.action});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 84,
+              height: 84,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: [
+                    AppColors.violet.withValues(alpha: 0.18),
+                    AppColors.cyan.withValues(alpha: 0.14),
+                  ],
+                ),
+              ),
+              child: Icon(icon, size: 40, color: theme.colorScheme.primary),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+            ),
+            if (action != null) ...[const SizedBox(height: 18), action!],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Round gradient avatar with an initial, plus an optional unread badge.
+class GradientAvatar extends StatelessWidget {
+  final String label;
+  final double size;
+  final Gradient gradient;
+  const GradientAvatar({
+    super.key,
+    required this.label,
+    this.size = 48,
+    this.gradient = AppGradients.brand,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final initial = label.trim().isEmpty ? '?' : String.fromCharCode(label.trim().runes.first).toUpperCase();
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        gradient: gradient,
+        borderRadius: BorderRadius.circular(size * 0.34),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        initial,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: size * 0.42,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+}
+
+/// Frosted-glass card used for forms on the auth screens.
+class AuthCard extends StatelessWidget {
+  final List<Widget> children;
+  const AuthCard({super.key, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface.withValues(alpha: isDark ? 0.92 : 0.96),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: isDark ? const Color(0xFF2A3154) : Colors.white,
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.violet.withValues(alpha: 0.18),
+            blurRadius: 40,
+            offset: const Offset(0, 18),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+  }
+}
+
+/// Scrollable, centered auth layout: hero header + glass form card + optional footer.
+class AuthLayout extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final List<Widget> children;
+  final Widget? footer;
+  const AuthLayout({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.children,
+    this.footer,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: FadeSlideIn(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 84,
+                  height: 84,
+                  decoration: BoxDecoration(
+                    gradient: AppGradients.brand,
+                    borderRadius: BorderRadius.circular(28),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.violet.withValues(alpha: 0.45),
+                        blurRadius: 30,
+                        offset: const Offset(0, 12),
+                      ),
+                    ],
+                  ),
+                  child: Icon(icon, color: Colors.white, size: 40),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w900),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  subtitle,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.textTheme.bodySmall?.color,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 26),
+                AuthCard(children: children),
+                if (footer != null) ...[const SizedBox(height: 14), footer!],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Inline success / error message box.
+class StatusBanner extends StatelessWidget {
+  final String message;
+  final bool isError;
+  const StatusBanner({super.key, required this.message, this.isError = true});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isError ? AppColors.rose : AppColors.emerald;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(isError ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded, color: color, size: 20),
+          const SizedBox(width: 10),
+          Expanded(child: Text(message, style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w600))),
+        ],
+      ),
+    );
+  }
+}
+
+/// Thin Ethiopian-flag accent bar (green, yellow, red).
+class TricolorBar extends StatelessWidget {
+  final double height;
+  const TricolorBar({super.key, this.height = 4});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: height,
+      child: const Row(
+        children: [
+          Expanded(child: ColoredBox(color: Color(0xFF078930), child: SizedBox.expand())),
+          Expanded(child: ColoredBox(color: Color(0xFFFCDD09), child: SizedBox.expand())),
+          Expanded(child: ColoredBox(color: Color(0xFFDA121A), child: SizedBox.expand())),
+        ],
+      ),
+    );
+  }
+}

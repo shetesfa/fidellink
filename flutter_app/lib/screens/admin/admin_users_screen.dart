@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
 import '../../core/string_helpers.dart';
 import '../../l10n/app_localizations.dart';
+import '../../widgets/app_widgets.dart';
 
 class AdminUsersScreen extends StatefulWidget {
   const AdminUsersScreen({super.key});
@@ -90,7 +91,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(
+      appBar: gradientAppBar(
         title: Text(l10n.userManagement),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(56),

@@ -17,6 +17,7 @@ import '../study_rooms/study_rooms_screen.dart';
 import '../books/book_reader_screen.dart';
 import '../exams/past_exams_screen.dart';
 import '../../core/app_theme.dart';
+import '../../widgets/app_widgets.dart';
 
 
 // Brand colors matching the web app
@@ -149,7 +150,7 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
     final emoji = hour < 12 ? '☀️' : hour < 17 ? '👋' : '🌙';
 
     return SliverAppBar(
-      expandedHeight: 150,
+      expandedHeight: 192,
       pinned: true,
       backgroundColor: EduColors.brand600,
       shape: const RoundedRectangleBorder(
@@ -159,7 +160,33 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
       flexibleSpace: FlexibleSpaceBar(
         background: Container(
           decoration: BoxDecoration(gradient: EduColors.brandGradient),
-          child: SafeArea(
+          child: Stack(
+            children: [
+              Positioned(
+                top: -60,
+                right: -40,
+                child: Container(
+                  width: 200,
+                  height: 200,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(colors: [Colors.white.withValues(alpha: 0.22), Colors.white.withValues(alpha: 0)]),
+                  ),
+                ),
+              ),
+              Positioned(
+                bottom: -70,
+                left: -50,
+                child: Container(
+                  width: 190,
+                  height: 190,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(colors: [const Color(0xFF06B6D4).withValues(alpha: 0.35), const Color(0xFF06B6D4).withValues(alpha: 0)]),
+                  ),
+                ),
+              ),
+              SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
               child: Column(
@@ -245,7 +272,7 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
                   const SizedBox(height: 14),
                   RichText(
                     text: TextSpan(
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 22, color: Colors.white),
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 27, color: Colors.white, letterSpacing: -0.3),
                       children: [
                         TextSpan(text: '$greeting, ${user?.firstName ?? ''} $emoji'),
                       ],
@@ -259,6 +286,9 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
                 ],
               ),
             ),
+          ),
+              const Positioned(left: 0, right: 0, bottom: 0, child: TricolorBar()),
+            ],
           ),
         ),
       ),
@@ -372,45 +402,65 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
   Widget _buildStatCards(List<_StatCard> cards) {
     final width = MediaQuery.sizeOf(context).width;
     final columns = width >= 1180 ? 4 : 2;
-    return GridView.count(
-      crossAxisCount: columns,
+    return GridView(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      crossAxisSpacing: 12,
-      mainAxisSpacing: 12,
-      childAspectRatio: columns == 4 ? 1.75 : 1.5,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
+        mainAxisExtent: 132,
+      ),
       children: cards.map((s) => _buildStatCardWidget(s)).toList(),
     );
   }
 
   Widget _buildStatCardWidget(_StatCard s) {
+    final top = Color.lerp(s.color, Colors.white, 0.10) ?? s.color;
+    final bottom = Color.lerp(s.color, Colors.black, 0.28) ?? s.color;
     return InkWell(
       onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ClassesListScreen())),
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(22),
       child: Container(
-        padding: const EdgeInsets.all(18),
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: s.color.withValues(alpha: 0.18)),
-          boxShadow: [BoxShadow(color: s.color.withValues(alpha: 0.14), blurRadius: 20, offset: const Offset(0, 8))],
+          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [top, bottom]),
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: [BoxShadow(color: s.color.withValues(alpha: 0.35), blurRadius: 22, offset: const Offset(0, 10))],
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        child: Stack(
           children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(gradient: LinearGradient(colors: [s.color.withValues(alpha: 0.22), s.color.withValues(alpha: 0.08)]), borderRadius: BorderRadius.circular(14)),
-              child: Icon(s.icon, color: s.color, size: 20),
+            Positioned(
+              right: -18,
+              top: -18,
+              child: Container(
+                width: 88,
+                height: 88,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white.withValues(alpha: 0.13)),
+              ),
             ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(s.value, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Theme.of(context).textTheme.bodyMedium?.color)),
-                Text(s.label, style: const TextStyle(fontSize: 12, color: EduColors.textMuted)),
-              ],
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.22), borderRadius: BorderRadius.circular(13)),
+                    child: Icon(s.icon, color: Colors.white, size: 21),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(s.value, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Colors.white, height: 1.1)),
+                      const SizedBox(height: 2),
+                      Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.85), fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -419,97 +469,127 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
   }
 
   Widget _buildAIBanner() {
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      elevation: 8,
-      shadowColor: EduColors.brand600.withValues(alpha: 0.35),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AiScreen())),
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            gradient: EduColors.brandGradient,
-            borderRadius: BorderRadius.circular(22),
+    return InkWell(
+      borderRadius: BorderRadius.circular(26),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AiScreen())),
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF312E81), Color(0xFF7C3AED), Color(0xFFC026D3)],
           ),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(12)),
-                child: const Center(child: Text('🤖', style: TextStyle(fontSize: 22))),
+          borderRadius: BorderRadius.circular(26),
+          boxShadow: [BoxShadow(color: AppColors.violet.withValues(alpha: 0.45), blurRadius: 30, offset: const Offset(0, 14))],
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              right: -30,
+              top: -30,
+              child: Container(
+                width: 150,
+                height: 150,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white.withValues(alpha: 0.10)),
               ),
-              const SizedBox(width: 14),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('AI Study Assistant', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
-                    Text('Explain concepts, generate quizzes,\ntranslate to Amharic & more', style: TextStyle(color: Colors.white70, fontSize: 11, height: 1.4)),
-                  ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(20)),
+                        child: const Text('✨ AI TUTOR · TEXTBOOK POWERED', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.6)),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text('Ask anything from your textbook', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 19, height: 1.2)),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Get the exact page, a clear answer and a quiz.\nAmharic & English · every grade.',
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 12, height: 1.45),
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24)),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('Start asking', style: TextStyle(color: Color(0xFF5B21B6), fontWeight: FontWeight.w900, fontSize: 13)),
+                            SizedBox(width: 6),
+                            Icon(Icons.arrow_forward_rounded, size: 16, color: Color(0xFF5B21B6)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(20)),
-                child: const Text('Ask AI', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)),
-              ),
-            ],
-          ),
+                const SizedBox(width: 12),
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.3)),
+                  ),
+                  child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 32),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
   }
 
   Widget _build3DLabsBanner() {
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      elevation: 3,
-      shadowColor: const Color(0xFF7C3AED).withValues(alpha: 0.2),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const LabsListScreen()),
+    return InkWell(
+      borderRadius: BorderRadius.circular(22),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LabsListScreen())),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          gradient: const LinearGradient(
+            colors: [Color(0xFF0F172A), Color(0xFF1E1B4B)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          border: Border.all(color: AppColors.cyan.withValues(alpha: 0.35)),
+          boxShadow: [BoxShadow(color: AppColors.cyan.withValues(alpha: 0.18), blurRadius: 24, offset: const Offset(0, 10))],
         ),
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            gradient: const LinearGradient(
-              colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+        child: Row(
+          children: [
+            Container(
+              width: 50,
+              height: 50,
+              decoration: BoxDecoration(gradient: AppGradients.ocean, borderRadius: BorderRadius.circular(16)),
+              child: const Icon(Icons.biotech_rounded, color: Colors.white, size: 26),
             ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(colors: [Color(0xFF7C3AED), Color(0xFF06B6D4)]),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Center(child: Text('🔬', style: TextStyle(fontSize: 22))),
+            const SizedBox(width: 14),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('3D Interactive Science Labs', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14.5)),
+                  SizedBox(height: 3),
+                  Text('Chemistry, Biology, Geometry & Physics in 3D', style: TextStyle(color: Colors.white70, fontSize: 11.5, height: 1.4)),
+                ],
               ),
-              const SizedBox(width: 14),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('3D Interactive Science Labs', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
-                    Text('Chemistry 3D, Biology Anatomy, 3D Geometry & Physics', style: TextStyle(color: Colors.white70, fontSize: 11, height: 1.4)),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(color: const Color(0xFF7C3AED).withValues(alpha: 0.8), borderRadius: BorderRadius.circular(20)),
-                child: const Text('Open 3D', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)),
-              ),
-            ],
-          ),
+            ),
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.12), shape: BoxShape.circle),
+              child: const Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 18),
+            ),
+          ],
         ),
       ),
     );
@@ -541,31 +621,48 @@ class _DashboardScreenState extends State<DashboardScreen> with RouteAware {
     );
   }
 
-    Widget _buildQuickShortcuts() {
+  Widget _buildQuickShortcuts() {
     final l10n = AppLocalizations.of(context)!;
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+    return Row(
       children: [
-        ActionChip(
-          avatar: const Icon(Icons.menu_book_outlined, size: 18, color: EduColors.brand600),
-          label: const Text('Read Books'),
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BookReaderScreen())),
+        Expanded(
+          child: _ShortcutTile(
+            icon: Icons.menu_book_rounded,
+            label: 'Books',
+            gradient: AppGradients.brand,
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BookReaderScreen())),
+          ),
         ),
-        ActionChip(
-          avatar: const Icon(Icons.quiz_outlined, size: 18, color: EduColors.colorAmber),
-          label: const Text('Past Exams'),
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PastExamsScreen())),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _ShortcutTile(
+            icon: Icons.quiz_rounded,
+            label: 'Past Exams',
+            gradient: AppGradients.sunset,
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PastExamsScreen())),
+          ),
         ),
-        ActionChip(
-          avatar: const Icon(Icons.video_call_outlined, size: 18, color: EduColors.brand600),
-          label: Text(l10n.meetings),
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MeetingsScreen())),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _ShortcutTile(
+            icon: Icons.videocam_rounded,
+            label: l10n.meetings,
+            gradient: AppGradients.ocean,
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MeetingsScreen())),
+          ),
         ),
-        ActionChip(
-          avatar: const Icon(Icons.groups_2_outlined, size: 18, color: EduColors.colorBlue),
-          label: Text(l10n.studyRooms),
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StudyRoomsScreen())),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _ShortcutTile(
+            icon: Icons.groups_2_rounded,
+            label: l10n.studyRooms,
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF2563EB), Color(0xFF4F46E5)],
+            ),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StudyRoomsScreen())),
+          ),
         ),
       ],
     );
@@ -1082,6 +1179,51 @@ class _DashboardSkeleton extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.grey.shade200,
         borderRadius: BorderRadius.circular(16),
+      ),
+    );
+  }
+}
+
+class _ShortcutTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Gradient gradient;
+  final VoidCallback onTap;
+  const _ShortcutTile({required this.icon, required this.label, required this.gradient, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: theme.brightness == Brightness.dark ? const Color(0xFF2A3154) : const Color(0xFFEDE9FE)),
+          boxShadow: [BoxShadow(color: AppColors.violet.withValues(alpha: 0.08), blurRadius: 16, offset: const Offset(0, 6))],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(gradient: gradient, borderRadius: BorderRadius.circular(15)),
+              child: Icon(icon, color: Colors.white, size: 23),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: theme.textTheme.bodyMedium?.color),
+            ),
+          ],
+        ),
       ),
     );
   }

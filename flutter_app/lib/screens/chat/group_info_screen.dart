@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/api_client.dart';
+import '../../widgets/app_widgets.dart';
 
 class GroupInfoScreen extends StatefulWidget {
   final int groupId;
@@ -71,7 +72,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.groupName)),
+      appBar: gradientAppBar(title: Text(widget.groupName)),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView(

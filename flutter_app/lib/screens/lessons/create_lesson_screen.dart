@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/app_widgets.dart';
 
 class CreateLessonScreen extends StatefulWidget {
   final int classId;
@@ -129,7 +130,7 @@ class _CreateLessonScreenState extends State<CreateLessonScreen> {
 
     if (!isTeacher) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Add Lesson')),
+        appBar: gradientAppBar(title: const Text('Add Lesson')),
         body: const Center(child: Text('Only teachers can add lessons.')),
       );
     }

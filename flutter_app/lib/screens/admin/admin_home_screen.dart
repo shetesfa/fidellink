@@ -4,6 +4,7 @@ import 'admin_users_screen.dart';
 import 'admin_classes_screen.dart';
 import 'admin_audit_log_screen.dart';
 import 'admin_stats_screen.dart';
+import '../../widgets/app_widgets.dart';
 
 class AdminHomeScreen extends StatelessWidget {
   const AdminHomeScreen({super.key});
@@ -12,7 +13,7 @@ class AdminHomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.admin)),
+      appBar: gradientAppBar(title: Text(l10n.admin)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

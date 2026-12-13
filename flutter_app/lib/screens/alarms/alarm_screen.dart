@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/ethiopian_calendar.dart';
 import '../../providers/alarm_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../widgets/app_widgets.dart';
 
 class AlarmScreen extends StatelessWidget {
   const AlarmScreen({super.key});
@@ -129,7 +130,7 @@ class AlarmScreen extends StatelessWidget {
     final alarms = alarmProvider.alarms;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: gradientAppBar(
         title: const Text('Alarms & Reminders / ማንቂያ'),
       ),
       floatingActionButton: FloatingActionButton.extended(

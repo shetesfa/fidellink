@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/app_widgets.dart';
 
 class CreateAssignmentScreen extends StatefulWidget {
   final int classId;
@@ -118,7 +119,7 @@ class _CreateAssignmentScreenState extends State<CreateAssignmentScreen> {
 
     if (!isTeacher) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Create Assignment')),
+        appBar: gradientAppBar(title: const Text('Create Assignment')),
         body: const Center(
           child: Padding(
             padding: EdgeInsets.all(24),
@@ -129,7 +130,7 @@ class _CreateAssignmentScreenState extends State<CreateAssignmentScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: gradientAppBar(
         title: const Text('Create Assignment'),
         actions: [
           TextButton(

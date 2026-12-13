@@ -88,98 +88,47 @@ class _OtpLoginScreenState extends State<OtpLoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: AppBar(
-        title: const Text('Log in with OTP Code', style: TextStyle(fontWeight: FontWeight.bold)),
-        elevation: 0,
-      ),
-      body: GradientBackground(child: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      appBar: AppBar(),
+      body: GradientBackground(
+        child: SafeArea(
+          child: AuthLayout(
+            title: _codeSent ? 'Enter verification code' : 'Passwordless login',
+            subtitle: _codeSent
+                ? 'We sent a 6-digit code to ${_emailController.text.trim()}'
+                : 'Enter your registered email and we will send you a one-time login code.',
+            icon: _codeSent ? Icons.mark_email_read_rounded : Icons.mark_email_unread_rounded,
             children: [
-              const SizedBox(height: 16),
-              Icon(
-                _codeSent ? Icons.mark_email_read_outlined : Icons.lock_clock_outlined,
-                size: 64,
-                color: theme.colorScheme.primary,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                _codeSent ? 'Enter Verification Code' : 'Passwordless Login',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _codeSent
-                    ? 'We have sent a 6-digit code to ${_emailController.text.trim()}'
-                    : 'Enter your registered email address and we will send you a 1-time login code.',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(color: Colors.grey),
-              ),
-              const SizedBox(height: 32),
               TextField(
                 controller: _emailController,
                 enabled: !_codeSent,
                 keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
-                  labelText: 'Email Address',
-                  prefixIcon: Icon(Icons.email_outlined),
-                ),
+                decoration: const InputDecoration(labelText: 'Email Address', prefixIcon: Icon(Icons.email_outlined)),
               ),
               if (_codeSent) ...[
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
                 TextField(
                   controller: _otpController,
                   keyboardType: TextInputType.number,
                   maxLength: 6,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 22, letterSpacing: 8, fontWeight: FontWeight.bold),
+                  style: const TextStyle(fontSize: 26, letterSpacing: 10, fontWeight: FontWeight.w800),
                   decoration: const InputDecoration(
-                    labelText: '6-digit Verification Code',
-                    prefixIcon: Icon(Icons.pin_outlined),
+                    labelText: '6-digit code',
                     counterText: '',
                   ),
                 ),
               ],
-              if (_message != null) ...[
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: _isSuccess ? Colors.green.withValues(alpha: 0.1) : Colors.red.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        _isSuccess ? Icons.check_circle_outline : Icons.error_outline,
-                        color: _isSuccess ? Colors.green : Colors.red,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          _message!,
-                          style: TextStyle(color: _isSuccess ? Colors.green : Colors.red),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 28),
-              FilledButton(
+              const SizedBox(height: 20),
+              if (_message != null) StatusBanner(message: _message!, isError: !_isSuccess),
+              GradientButton(
                 onPressed: _isLoading ? null : (_codeSent ? _verifyCode : _sendCode),
-                child: _isLoading
-                    ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : Text(_codeSent ? 'Verify & Continue' : 'Send One-Time Code'),
+                loading: _isLoading,
+                child: Text(_codeSent ? 'Verify & Continue' : 'Send one-time code'),
               ),
               if (_codeSent) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 TextButton(
                   onPressed: _isLoading
                       ? null
@@ -190,13 +139,13 @@ class _OtpLoginScreenState extends State<OtpLoginScreen> {
                             _message = null;
                           });
                         },
-                  child: const Text('Change Email or Resend'),
+                  child: const Text('Change email or resend'),
                 ),
               ],
             ],
           ),
         ),
-      )),
+      ),
     );
   }
 }

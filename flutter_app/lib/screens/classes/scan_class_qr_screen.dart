@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 import '../../providers/class_provider.dart';
+import '../../widgets/app_widgets.dart';
 
 class ScanClassQrScreen extends StatefulWidget {
   const ScanClassQrScreen({super.key});
@@ -36,7 +37,7 @@ class _ScanClassQrScreenState extends State<ScanClassQrScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Scan class QR code')),
+      appBar: gradientAppBar(title: const Text('Scan class QR code')),
       body: Stack(
         children: [
           MobileScanner(onDetect: _onDetect),
