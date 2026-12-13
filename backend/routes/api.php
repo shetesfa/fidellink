@@ -38,8 +38,11 @@ Route::prefix('ai/textbook')->group(function () {
     Route::post('/', [TextbookAiController::class, 'query']);
     Route::post('/query', [TextbookAiController::class, 'query']);
     Route::get('/search', [TextbookAiController::class, 'search']);
-    Route::post('/photo', [TextbookAiController::class, 'photoStart'])->middleware('throttle:6,1,photo');
-    Route::post('/photo/next', [TextbookAiController::class, 'photoNext'])->middleware('throttle:20,1,photo-next');
+    // Signed-in users only: these spend Gemini quota. 6 per minute and 40 photos per day each.
+    Route::post('/photo', [TextbookAiController::class, 'photoStart'])
+        ->middleware(['auth:sanctum', 'active.user', 'throttle:6,1,photo', 'throttle:40,1440,photo-day']);
+    Route::post('/photo/next', [TextbookAiController::class, 'photoNext'])
+        ->middleware(['auth:sanctum', 'active.user', 'throttle:20,1,photo-next']);
     Route::get('/departments', [TextbookAiController::class, 'departments']);
     Route::get('/books', [TextbookAiController::class, 'books']);
     Route::get('/download', [TextbookAiController::class, 'downloadBook']);

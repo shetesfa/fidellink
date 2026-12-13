@@ -49,3 +49,5 @@ text books/*
 *.zip
 flutter_app/android/build/
 flutter_app/assets/models/
+
+backend/database/database.sqlite
