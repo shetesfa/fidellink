@@ -152,6 +152,11 @@ class TextbookAiController extends Controller
 
         // 2b. TUTOR MODE: "explain page 12", "I did not understand this part", "quiz me on this page".
         $lastPages = $this->sanitizeLastPages($request->input('last_pages', []));
+        // Pages remembered from an earlier answer only count if they still match the current selection.
+        $lastPages = array_values(array_filter($lastPages, function ($lp) use ($grades, $subjects) {
+            return in_array($lp['grade'], array_map('intval', (array) $grades), true)
+                && (empty($subjects[0]) || strcasecmp($lp['subject'], (string) $subjects[0]) === 0);
+        }));
         $tutor = $this->detectTutorMode($question, $history, $lastPages);
         $presetPages = null;
         $focusPhrase = '';
@@ -159,7 +164,8 @@ class TextbookAiController extends Controller
         $tutorActions = null;
 
         if ($tutor['mode'] === 'page_explain') {
-            $subj = trim((string) ($subjects[0] ?? ($lastPages[0]['subject'] ?? '')));
+            $subj = trim((string) ($subjects[0] ?? ''));
+            if ($subj === '') $subj = $this->inferSubjectFromQuestion($question, $grades);
             if ($subj === '') {
                 $msg = $language === 'am'
                     ? "የትኛው የትምህርት ዓይነት **ገጽ {$tutor['start']}** እንደሆነ ንገረኝ። እባክህ ከላይ የትምህርት ዓይነቱን (ለምሳሌ Biology) መርጠህ እንደገና ላክ።"
@@ -216,9 +222,14 @@ class TextbookAiController extends Controller
             $tutorActions = ['Explain it even simpler', 'Give an example', 'Quiz me', 'Show textbook page'];
         } elseif (!empty($lastPages)
             && (preg_match('/\b(this|that|the same|current)\s+(page|part|topic|lesson|chapter)\b/i', $question)
-                || $intent === 'show_page')) {
-            // "quiz me on this page", "give an example from this page": stay on the pages just shown
+                || $intent === 'show_page'
+                || ($intent !== 'new_topic' && $this->extractTopic($question) === ''))) {
+            // "quiz me on this page", "give an example", "explain more": stay on the pages just shown
+            // instead of searching again (a new search can drift to a different topic).
             $presetPages = $this->fetchPagesByRefs($lastPages) ?: null;
+            if ($presetPages !== null && $this->extractTopic($question) === '') {
+                $resolvedTopic = 'the textbook page(s) shown above';
+            }
         }
 
         // Check if student is asking for Exercise solutions (e.g. "maths unit 1 exercise 1.2" or "help with exercise")
@@ -1716,6 +1727,26 @@ class TextbookAiController extends Controller
         return null;
     }
 
+    /** "page 12 Biology" typed with the subject chip on All: find the subject in the sentence. */
+    private function inferSubjectFromQuestion(string $question, array $grades): string
+    {
+        $db = $this->openDb();
+        if (!$db) return '';
+        $g = (int) ($grades[0] ?? 0);
+        $stmt = $db->prepare("SELECT DISTINCT subject FROM textbook_pages WHERE grade = ?");
+        $stmt->execute([$g]);
+        $subjects = array_map(fn($r) => (string) $r['subject'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
+        usort($subjects, fn($a, $b) => mb_strlen($b) <=> mb_strlen($a)); // longest name first
+        $low = mb_strtolower($question);
+        foreach ($subjects as $sub) {
+            if ($sub !== '' && mb_strpos($low, mb_strtolower($sub)) !== false) return $sub;
+        }
+        if (preg_match('/\\bmaths?\\b/i', $question)) {
+            foreach ($subjects as $sub) if (stripos($sub, 'math') !== false) return $sub;
+        }
+        return '';
+    }
+
     /** Pull the quoted / referenced sentence out of "when you say '...' I didn't understand". */
     private function extractFocusPhrase(string $q): string
     {
@@ -2421,6 +2452,7 @@ PROMPT;
                 'response'          => $this->generateQuizFromPages($pages, $resolvedTopic ?: 'this topic'),
                 'provider'          => 'ፊደልሊንክ AI Textbook Tutor',
                 'pages'             => [],
+                'intent'            => $intent,
                 'suggested_actions' => ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'],
             ]);
         }
@@ -2428,7 +2460,12 @@ PROMPT;
         // The AI providers are down/busy. Do not leave the student with nothing: show the most
         // relevant lines straight from the textbook page (real book text, not invented).
         $first = $pages[0];
-        $excerpt = $this->extractExcerpt((string) ($first['content_preview'] ?? ''), $question . ' ' . $resolvedTopic);
+        if ($intent === 'page_explain') {
+            $excerpt = trim((string) ($first['content_preview'] ?? ''));
+            if (mb_strlen($excerpt) > 1800) $excerpt = mb_substr($excerpt, 0, 1800) . '…';
+        } else {
+            $excerpt = $this->extractExcerpt((string) ($first['content_preview'] ?? ''), $question . ' ' . $resolvedTopic);
+        }
         $printed = $this->printedPageFor($first, (string) ($first['content_preview'] ?? ''));
         $pgLabel = $printed !== null ? "page {$printed}" : "PDF page {$first['page_number']}";
         $msg = $language === 'am'
@@ -2436,9 +2473,11 @@ PROMPT;
             : "⏳ The AI helper is busy right now, so here is the most relevant text straight from your Grade {$first['grade']} {$first['subject']} textbook ({$pgLabel}):\n\n> " . str_replace("\n", "\n> ", $excerpt) . "\n\nOpen the page below to see it in the book. Ask again in a minute for a full explanation.";
         return response()->json([
             'success'           => true,
-            'response'          => $msg,
+            'response'          => $this->injectSourceTags($intent, $msg, count($pages)),
             'provider'          => 'ፊደልሊንክ AI (Textbook text)',
-            'pages'             => $this->formatPageRefs($pages, $question, $resolvedTopic),
+            'pages'             => $this->formatPageRefs($pages, $question, $resolvedTopic, '', $intent === 'page_explain'),
+            'grades'            => [(int) $first['grade']],
+            'intent'            => $intent,
             'suggested_actions' => ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'],
         ]);
     }
@@ -2466,6 +2505,36 @@ PROMPT;
         return mb_strlen($text) > 900 ? mb_substr($text, 0, 900) . '…' : $text;
     }
 
+    /** Fill-in-the-blank questions built from sentences of the page text (works without any AI). */
+    private function offlineQuiz(array $pages): string
+    {
+        $items = [];
+        foreach (array_slice($pages, 0, 3) as $p) {
+            $bookPg = $this->printedPageFor($p, (string) ($p['content_preview'] ?? '')) ?? $p['page_number'];
+            $text = preg_replace('/\s+/u', ' ', (string) ($p['content_preview'] ?? ''));
+            foreach (preg_split('/(?<=[.?!])\s+/u', $text) as $sent) {
+                $sent = trim($sent);
+                $len = mb_strlen($sent);
+                if ($len < 50 || $len > 220 || substr_count($sent, ' ') < 6) continue;
+                if (!preg_match_all('/\b[A-Za-z]{7,}\b/', $sent, $m) || empty($m[0])) continue;
+                $word = $m[0][0];
+                foreach ($m[0] as $w) if (strlen($w) > strlen($word)) $word = $w;
+                $blank = preg_replace('/\b' . preg_quote($word, '/') . '\b/', '_______', $sent, 1);
+                $items[] = [$blank, $word, $bookPg];
+                if (count($items) >= 5) break 2;
+            }
+        }
+        if (count($items) < 2) return '';
+        $q = "Fill in the missing word (from your textbook):\n\n";
+        $a = "\n### 💡 Answer Key\n";
+        foreach ($items as $i => [$blank, $word, $pg]) {
+            $n = $i + 1;
+            $q .= "{$n}. {$blank}\n\n";
+            $a .= "{$n}. **{$word}** (book page {$pg})\n";
+        }
+        return $q . $a;
+    }
+
     private function generateQuizFromPages(array $pages, string $topic): string
     {
         $first = $pages[0];
@@ -2474,9 +2543,10 @@ PROMPT;
 
         $contextParts = [];
         foreach ($pages as $i => $page) {
+            $bookPg = $this->printedPageFor($page, (string) ($page['content_preview'] ?? '')) ?? $page['page_number'];
             $contextParts[] = sprintf(
-                "[Source %d] Grade %d %s, Page %d:\n%s",
-                $i + 1, $page['grade'], $page['subject'], $page['page_number'],
+                "[Source %d] Grade %d %s, book page %s:\n%s",
+                $i + 1, $page['grade'], $page['subject'], $bookPg,
                 $page['content_preview'] ?? ''
             );
         }
@@ -2500,10 +2570,15 @@ PROMPT;
             Log::warning('Quiz generation failed: ' . $e->getMessage());
         }
 
-        $pageList = implode(', ', array_map(fn($pg) => "page {$pg['page_number']}", $pages));
+        // AI is busy: build a fill-in-the-blank quiz straight from the real page text.
+        $offline = $this->offlineQuiz($pages);
+        if ($offline !== '') {
+            return "### 📝 Practice Quiz — Grade {$grade} {$subject} ({$topic})\n\n" . $offline;
+        }
+        $pageList = implode(', ', array_map(fn($pg) => 'page ' . ($this->printedPageFor($pg, (string) ($pg['content_preview'] ?? '')) ?? $pg['page_number']), $pages));
         return "### 📝 Practice Quiz — Grade {$grade} {$subject} ({$topic})\n\n"
-            . "I found the right textbook pages ({$pageList}) below, but I could not prepare the quiz questions right now. "
-            . "Please ask again in a moment — or read the pages and try the exercises on them.";
+            . "I found the right textbook pages ({$pageList}) but could not prepare the quiz questions right now. "
+            . "Please ask again in a moment.";
     }
 
     private function formatQuestionStatement(string $q): string

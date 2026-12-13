@@ -115,7 +115,12 @@ class AiRouterService
     {
         $key = config('services.gemini.api_key');
         $primary = $model ?: config('services.gemini.model', 'gemini-flash-lite-latest');
-        $candidates = array_values(array_unique(['gemini-flash-lite-latest', $primary]));
+        // Best quality first, then the lighter/faster model. Retired 1.5 models (still the default in
+        // the old seeder) would only waste a request, so they are skipped.
+        $candidates = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+        if ($primary && !str_starts_with($primary, 'gemini-1.5') && !in_array($primary, $candidates, true)) {
+            $candidates[] = $primary;
+        }
 
         $contents = [];
         foreach ($messages as $msg) {
