@@ -24,6 +24,10 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->throttleApi('120,1');
 
+        // API guests get a JSON 401, not a redirect to a web login page
+        // (there is no 'login' route, so the default redirect 500s).
+        $middleware->redirectGuestsTo(fn ($request) => $request->is('api/*') ? null : route('login'));
+
         $middleware->alias([
             'active.user' => \App\Http\Middleware\EnsureUserIsActive::class,
             'role' => \App\Http\Middleware\EnsureUserHasRole::class,
