@@ -201,7 +201,8 @@ class TextbookAiController extends Controller
 
         // Student asked for a specific numbered item (Exercise 1.2 / Example 3 / Activity 2.1)
         // but only a loose keyword search matched: do NOT show unrelated pages as if they were it.
-        if (!empty($pages) && !$this->exactMatched
+        $topicWordCount = count(preg_split('/\s+/u', $this->extractTopic($question), -1, PREG_SPLIT_NO_EMPTY));
+        if (!empty($pages) && !$this->exactMatched && $topicWordCount <= 3
             && preg_match('/\b(exercise|example|activity)\s*(\d+(?:\.\d+)*)/i', $question, $nm)) {
             $what = ucfirst(strtolower($nm[1])) . ' ' . $nm[2];
             $gl = implode(', ', array_map('intval', $grades));
@@ -313,6 +314,10 @@ class TextbookAiController extends Controller
     // ─────────────────────────────────────────────────────────────────────────
     public function pageImage(Request $request, int $grade, string $subject, int $page): mixed
     {
+        // The subject goes into file paths: refuse anything that could escape the images folder.
+        if ($subject === '' || preg_match('#[/\\\\]|\.\.|\x00#', $subject) || $page < 1 || $page > 5000) {
+            return response()->json(['success' => false, 'message' => 'Invalid page request.'], 404);
+        }
         $padPage = str_pad($page, 4, '0', STR_PAD_LEFT);
         $subjectDir = str_replace([' ', '&'], ['_', 'and'], $subject);
         $resolvedPath = null;
@@ -321,8 +326,8 @@ class TextbookAiController extends Controller
         // 1. Check SQLite database for stored image_path
         $db = $this->openDb();
         if ($db) {
-            $stmt = $db->prepare("SELECT image_path FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number = ? LIMIT 1");
-            $stmt->execute([$grade, "%{$subject}%", $page]);
+            $stmt = $db->prepare("SELECT image_path FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number = ? ORDER BY (subject = ?) DESC LIMIT 1");
+            $stmt->execute([$grade, "%{$subject}%", $page, $subject]);
             $row = $stmt->fetch(\PDO::FETCH_ASSOC);
             if (!empty($row['image_path'])) {
                 $dbImg = $row['image_path'];
@@ -529,11 +534,11 @@ class TextbookAiController extends Controller
         }
 
         $encodedSub = rawurlencode($subject);
-        $pages = array_map(function ($r) use ($grade, $encodedSub) {
+        $pages = array_map(function ($r) use ($grade, $subject, $encodedSub) {
             $p = (int) $r['page_number'];
             return [
                 'page_number' => $p,
-                'printed_page_number' => ($p >= 12) ? ($p - 11) : $p,
+                'printed_page_number' => $this->printedByOffset((int) $grade, (string) $subject, $p),
                 'chapter' => $r['chapter'],
                 'content' => $r['content'] ?? '',
                 'image_url' => url("/api/ai/textbook/page-image/{$grade}/{$encodedSub}/{$p}"),
@@ -608,7 +613,7 @@ class TextbookAiController extends Controller
                 'grade' => (int) $row['grade'],
                 'subject' => $row['subject'],
                 'page_number' => (int) $row['page_number'],
-                'printed_page_number' => $row['printed_page_number'] ?? $row['page_number'],
+                'printed_page_number' => $this->printedByOffset((int) $row['grade'], (string) $row['subject'], (int) $row['page_number']) ?? ($row['printed_page_number'] ?? null),
                 'chapter' => $row['chapter'],
                 'content' => $row['content'] ?? '',
                 'image_url' => '/api/ai/textbook/page-image/' . $row['grade'] . '/' . rawurlencode($row['subject']) . '/' . $row['page_number'],
@@ -1231,7 +1236,7 @@ class TextbookAiController extends Controller
             $pagesRef = $croppedPages;
         }
 
-        $primaryPrintedPage = ($targetPageNum >= 12) ? ($targetPageNum - 11) : $targetPageNum;
+        $primaryPrintedPage = $this->printedByOffset((int) $gradeNum, (string) $subjectName, (int) $targetPageNum) ?? $targetPageNum;
         $header = $isAmharic
             ? "### 📝 {$gradeNum}ኛ ክፍል {$subjectName} — Exercise {$exSubNum} መልሶች\n"
               . "#### 🖼️ Exercise {$exSubNum} — የመጽሐፉ ገጽ ስዕል ከታች (ገጽ {$primaryPrintedPage})\n"
@@ -1923,7 +1928,16 @@ PROMPT;
      * (generate it with textbook_ai/compute_page_offsets.py). Unknown book => null, and the
      * app then shows the PDF page number instead of a WRONG printed number.
      */
-    private function printedPageFor(array $p, string $full): ?int
+    private function printedByOffset(int $grade, string $subject, int $pdfPage): ?int
+    {
+        $map = $this->loadOffsetMap();
+        $key = $grade . '|' . mb_strtolower($subject);
+        if (!isset($map[$key])) return null;
+        $v = $pdfPage - $map[$key];
+        return $v >= 1 ? $v : null;
+    }
+
+    private function loadOffsetMap(): array
     {
         if ($this->offsetMap === null) {
             $this->offsetMap = [
@@ -1939,11 +1953,16 @@ PROMPT;
                 }
             }
         }
+        return $this->offsetMap;
+    }
+
+    private function printedPageFor(array $p, string $full): ?int
+    {
         $pn = (int) $p['page_number'];
-        $key = ((int) $p['grade']) . '|' . mb_strtolower((string) $p['subject']);
-        if (isset($this->offsetMap[$key])) {
-            $v = $pn - $this->offsetMap[$key];
-            return $v >= 1 ? $v : null;
+        $byMap = $this->printedByOffset((int) $p['grade'], (string) $p['subject'], $pn);
+        if ($byMap !== null) return $byMap;
+        if (isset($this->loadOffsetMap()[((int) $p['grade']) . '|' . mb_strtolower((string) $p['subject'])])) {
+            return null; // known book, but this is front matter (cover / contents)
         }
 
         // Unknown book: trust a lone page number printed at the very top/bottom of the page text.
