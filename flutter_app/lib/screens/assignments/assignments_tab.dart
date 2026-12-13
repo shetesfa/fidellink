@@ -11,6 +11,8 @@ import '../../models/assignment.dart';
 import '../../providers/auth_provider.dart';
 import 'create_assignment_screen.dart';
 import 'group_assignment_screen.dart';
+import '../../widgets/app_widgets.dart';
+import '../../core/app_theme.dart';
 
 class AssignmentsTab extends StatefulWidget {
   final int classId;
@@ -57,31 +59,24 @@ class _AssignmentsTabState extends State<AssignmentsTab> {
           if (isTeacher)
             Padding(
               padding: const EdgeInsets.all(12),
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF7C3AED),
-                  minimumSize: const Size(double.infinity, 48),
-                ),
+              child: GradientButton(
+                height: 50,
                 onPressed: () => Navigator.of(context)
                     .push(MaterialPageRoute(builder: (_) => CreateAssignmentScreen(classId: widget.classId)))
                     .then((_) => _load()),
-                icon: const Icon(Icons.add),
-                label: const Text('Create Assignment'),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [Icon(Icons.add_rounded), SizedBox(width: 8), Text('Create Assignment')],
+                ),
               ),
             ),
           Expanded(
             child: _assignments.isEmpty
-                ? ListView(children: [
-                    Padding(
-                      padding: const EdgeInsets.all(40),
-                      child: Column(
-                        children: [
-                          Icon(Icons.assignment_outlined, size: 52, color: Colors.grey.shade400),
-                          const SizedBox(height: 12),
-                          Text('No assignments yet.', style: TextStyle(color: Colors.grey.shade500, fontSize: 15)),
-                        ],
-                      ),
-                    )
+                ? ListView(children: const [
+                    SizedBox(
+                      height: 380,
+                      child: EmptyState(icon: Icons.assignment_rounded, message: 'No assignments yet.'),
+                    ),
                   ])
                 : ListView.builder(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -102,9 +97,9 @@ class _AssignmentsTabState extends State<AssignmentsTab> {
 
                       return Card(
                         margin: const EdgeInsets.only(bottom: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                         child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(20),
                           onTap: () => Navigator.of(context)
                               .push(MaterialPageRoute(builder: (_) => AssignmentDetailScreen(assignmentId: a.id)))
                               .then((_) => _load()),
@@ -113,12 +108,18 @@ class _AssignmentsTabState extends State<AssignmentsTab> {
                             child: Row(
                               children: [
                                 Container(
-                                  padding: const EdgeInsets.all(10),
+                                  width: 46,
+                                  height: 46,
                                   decoration: BoxDecoration(
-                                    color: statusColor.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(10),
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [statusColor, statusColor.withValues(alpha: 0.7)],
+                                    ),
+                                    borderRadius: BorderRadius.circular(15),
+                                    boxShadow: [BoxShadow(color: statusColor.withValues(alpha: 0.3), blurRadius: 10, offset: const Offset(0, 4))],
                                   ),
-                                  child: Icon(isTeacher ? Icons.assignment : statusIcon, color: statusColor, size: 22),
+                                  child: Icon(isTeacher ? Icons.assignment_rounded : statusIcon, color: Colors.white, size: 23),
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(

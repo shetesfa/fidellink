@@ -6,6 +6,8 @@ import '../../core/api_config.dart';
 import '../../l10n/app_localizations.dart';
 import '../../providers/auth_provider.dart';
 import 'create_lesson_screen.dart';
+import '../../widgets/app_widgets.dart';
+import '../../core/app_theme.dart';
 
 class LessonsTab extends StatefulWidget {
   final int classId;
@@ -82,29 +84,24 @@ class _LessonsTabState extends State<LessonsTab> {
           if (isTeacher)
             Padding(
               padding: const EdgeInsets.all(12),
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF7C3AED),
-                  minimumSize: const Size(double.infinity, 48),
-                ),
+              child: GradientButton(
+                height: 50,
                 onPressed: () => Navigator.of(context)
                     .push(MaterialPageRoute(builder: (_) => CreateLessonScreen(classId: widget.classId)))
                     .then((_) => _load()),
-                icon: const Icon(Icons.add),
-                label: const Text('Add Lesson / Book'),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [Icon(Icons.add_rounded), SizedBox(width: 8), Text('Add Lesson / Book')],
+                ),
               ),
             ),
           Expanded(
             child: grouped.isEmpty
                 ? ListView(children: [
-                    Padding(
-                      padding: const EdgeInsets.all(40),
-                      child: Column(children: [
-                        Icon(Icons.menu_book_outlined, size: 52, color: Colors.grey.shade400),
-                        const SizedBox(height: 12),
-                        Text(l10n.noLessonsYet, style: TextStyle(color: Colors.grey.shade500, fontSize: 15)),
-                      ]),
-                    )
+                    SizedBox(
+                      height: 380,
+                      child: EmptyState(icon: Icons.menu_book_rounded, message: l10n.noLessonsYet),
+                    ),
                   ])
                 : ListView(
                     padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),

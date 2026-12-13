@@ -8,6 +8,7 @@ import '../../models/quiz.dart';
 import '../../providers/auth_provider.dart';
 import 'create_quiz_screen.dart';
 import '../../widgets/app_widgets.dart';
+import '../../core/app_theme.dart';
 
 class QuizzesTab extends StatefulWidget {
   final int classId;
@@ -58,17 +59,20 @@ class _QuizzesTabState extends State<QuizzesTab> {
           if (isTeacher)
             Padding(
               padding: const EdgeInsets.all(12),
-              child: FilledButton.icon(
+              child: GradientButton(
+                height: 50,
                 onPressed: () => Navigator.of(context)
                     .push(MaterialPageRoute(builder: (_) => CreateQuizScreen(classId: widget.classId)))
                     .then((_) => _load()),
-                icon: const Icon(Icons.add),
-                label: const Text('Create Quiz'),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [Icon(Icons.add_rounded), SizedBox(width: 8), Text('Create Quiz')],
+                ),
               ),
             ),
           Expanded(
             child: _quizzes.isEmpty
-                ? ListView(children: [Padding(padding: const EdgeInsets.all(32), child: Center(child: Text(l10n.noQuizzesYet)))])
+                ? ListView(children: [SizedBox(height: 380, child: EmptyState(icon: Icons.quiz_rounded, message: l10n.noQuizzesYet))])
                 : ListView.builder(
                     padding: const EdgeInsets.all(12),
                     itemCount: _quizzes.length,
@@ -76,7 +80,12 @@ class _QuizzesTabState extends State<QuizzesTab> {
                       final q = _quizzes[index];
                       return Card(
                         child: ListTile(
-                          leading: const Icon(Icons.quiz, color: Color(0xFF7C3AED)),
+                          leading: Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(gradient: AppGradients.brand, borderRadius: BorderRadius.circular(14)),
+                            child: const Icon(Icons.quiz_rounded, color: Colors.white, size: 22),
+                          ),
                           title: Text(q.title),
                           subtitle: Text('${q.questionsCount} ${l10n.questions}${q.timeLimitMinutes != null ? ' • ${q.timeLimitMinutes} min' : ''}'),
                           trailing: isTeacher
@@ -84,7 +93,11 @@ class _QuizzesTabState extends State<QuizzesTab> {
                                   avatar: const Icon(Icons.bar_chart, size: 14),
                                   label: Text(l10n.result, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                                 )
-                              : const Icon(Icons.play_arrow, color: Colors.green),
+                              : Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(color: AppColors.emerald.withValues(alpha: 0.15), shape: BoxShape.circle),
+                                  child: const Icon(Icons.play_arrow_rounded, color: AppColors.emerald),
+                                ),
                           onTap: () {
                             if (isTeacher) {
                               Navigator.of(context).push(

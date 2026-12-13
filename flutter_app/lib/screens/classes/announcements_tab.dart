@@ -3,6 +3,8 @@ import '../../core/string_helpers.dart';
 import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/app_widgets.dart';
+import '../../core/app_theme.dart';
 
 class AnnouncementsTab extends StatefulWidget {
   final int classId;
@@ -170,25 +172,19 @@ class _AnnouncementsTabState extends State<AnnouncementsTab> {
                 padding: const EdgeInsets.all(24),
                 children: [
                   if (isTeacher) ...[
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF7C3AED),
-                        minimumSize: const Size(double.infinity, 48),
-                      ),
+                    GradientButton(
+                      height: 50,
                       onPressed: _showCreateDialog,
-                      icon: const Icon(Icons.add),
-                      label: const Text('Post First Announcement'),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [Icon(Icons.add_rounded), SizedBox(width: 8), Text('Post First Announcement')],
+                      ),
                     ),
                     const SizedBox(height: 24),
                   ],
-                  Center(
-                    child: Column(
-                      children: [
-                        Icon(Icons.campaign_outlined, size: 52, color: Colors.grey.shade400),
-                        const SizedBox(height: 12),
-                        Text('No announcements yet.', style: TextStyle(color: Colors.grey.shade500, fontSize: 15)),
-                      ],
-                    ),
+                  const SizedBox(
+                    height: 300,
+                    child: EmptyState(icon: Icons.campaign_rounded, message: 'No announcements yet.'),
                   ),
                 ],
               )
@@ -199,14 +195,13 @@ class _AnnouncementsTabState extends State<AnnouncementsTab> {
                   if (isTeacher && index == 0) {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 12),
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF7C3AED),
-                          minimumSize: const Size(double.infinity, 48),
-                        ),
+                      child: GradientButton(
+                        height: 50,
                         onPressed: _showCreateDialog,
-                        icon: const Icon(Icons.add),
-                        label: const Text('Post Announcement'),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [Icon(Icons.add_rounded), SizedBox(width: 8), Text('Post Announcement')],
+                        ),
                       ),
                     );
                   }

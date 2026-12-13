@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/api_client.dart';
 import '../../widgets/app_widgets.dart';
+import '../../core/app_theme.dart';
 
 class MeetingsScreen extends StatefulWidget {
   const MeetingsScreen({super.key});
@@ -52,7 +53,7 @@ class _MeetingsScreenState extends State<MeetingsScreen> {
           : RefreshIndicator(
               onRefresh: _load,
               child: _meetings.isEmpty
-                  ? ListView(children: const [Padding(padding: EdgeInsets.all(32), child: Center(child: Text('No meetings scheduled.')))])
+                  ? ListView(children: const [SizedBox(height: 380, child: EmptyState(icon: Icons.videocam_rounded, message: 'No meetings scheduled.'))])
                   : ListView.builder(
                       padding: const EdgeInsets.all(12),
                       itemCount: _meetings.length,
@@ -61,7 +62,17 @@ class _MeetingsScreenState extends State<MeetingsScreen> {
                         final isLive = m['status'] == 'live';
                         return Card(
                           child: ListTile(
-                            leading: Icon(Icons.videocam, color: isLive ? Colors.red : null),
+                            leading: Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                gradient: isLive
+                                    ? AppGradients.sunset
+                                    : AppGradients.ocean,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: const Icon(Icons.videocam_rounded, color: Colors.white, size: 22),
+                            ),
                             title: Text(m['title']),
                             subtitle: Text(isLive ? 'Live now' : (m['status'] == 'ended' ? 'Ended' : 'Scheduled')),
                             trailing: m['status'] != 'ended'

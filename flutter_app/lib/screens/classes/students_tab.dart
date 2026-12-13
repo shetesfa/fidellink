@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/api_client.dart';
 import '../../core/string_helpers.dart';
+import '../../widgets/app_widgets.dart';
+import '../../core/app_theme.dart';
 
 class StudentsTab extends StatefulWidget {
   final int classId;
@@ -39,7 +41,7 @@ class _StudentsTabState extends State<StudentsTab> {
     return RefreshIndicator(
       onRefresh: _load,
       child: _students.isEmpty
-          ? ListView(children: const [Padding(padding: EdgeInsets.all(32), child: Center(child: Text('No students enrolled yet.')))])
+          ? ListView(children: const [SizedBox(height: 380, child: EmptyState(icon: Icons.people_alt_rounded, message: 'No students enrolled yet.'))])
           : ListView.builder(
               padding: const EdgeInsets.all(12),
               itemCount: _students.length,
@@ -48,11 +50,9 @@ class _StudentsTabState extends State<StudentsTab> {
                 return Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
-                    leading: CircleAvatar(
-                      child: Text(
-                        safeInitial(student['first_name'], 'S'),
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
+                    leading: GradientAvatar(
+                      label: safeInitial(student['first_name'], 'S'),
+                      size: 44,
                     ),
                     title: Text('${student['first_name'] ?? ''} ${student['last_name'] ?? ''}'),
                     subtitle: Text(student['email'] ?? ''),

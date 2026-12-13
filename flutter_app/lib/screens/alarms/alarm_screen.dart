@@ -4,6 +4,7 @@ import '../../core/ethiopian_calendar.dart';
 import '../../providers/alarm_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../widgets/app_widgets.dart';
+import '../../core/app_theme.dart';
 
 class AlarmScreen extends StatelessWidget {
   const AlarmScreen({super.key});
@@ -139,14 +140,9 @@ class AlarmScreen extends StatelessWidget {
         label: const Text('Add Alarm'),
       ),
       body: alarms.isEmpty
-          ? const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'No alarms yet. Tap "Add Alarm" to set a study, assignment, or class reminder.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
+          ? const EmptyState(
+              icon: Icons.alarm_rounded,
+              message: 'No alarms yet.\nTap "Add Alarm" to set a study, assignment, or class reminder.',
             )
           : ListView.builder(
               padding: const EdgeInsets.all(16),
@@ -156,9 +152,17 @@ class AlarmScreen extends StatelessWidget {
                 return Card(
                   margin: const EdgeInsets.only(bottom: 12),
                   child: ListTile(
-                    leading: CircleAvatar(
+                    leading: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        gradient: alarm.isEnabled ? AppGradients.sunset : null,
+                        color: alarm.isEnabled ? null : Colors.grey.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                       child: Icon(
-                        alarm.isEnabled ? Icons.alarm_on : Icons.alarm_off,
+                        alarm.isEnabled ? Icons.alarm_on_rounded : Icons.alarm_off_rounded,
+                        color: alarm.isEnabled ? Colors.white : Colors.grey,
                       ),
                     ),
                     title: Text(

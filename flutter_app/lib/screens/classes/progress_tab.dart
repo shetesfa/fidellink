@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import '../../core/api_client.dart';
 import '../../core/pdf_report_service.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/app_widgets.dart';
+import '../../core/app_theme.dart';
 
 class ProgressTab extends StatefulWidget {
   final int classId;
@@ -68,8 +70,13 @@ class _ProgressTabState extends State<ProgressTab> {
               width: 140,
               height: 140,
               child: Stack(alignment: Alignment.center, children: [
-                CircularProgressIndicator(value: completion / 100, strokeWidth: 10),
-                Text('$completion%', style: Theme.of(context).textTheme.headlineMedium),
+                CircularProgressIndicator(
+                  value: completion / 100,
+                  strokeWidth: 12,
+                  strokeCap: StrokeCap.round,
+                  backgroundColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
+                ),
+                Text('$completion%', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w900)),
               ]),
             ),
           ),
