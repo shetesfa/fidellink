@@ -25,6 +25,8 @@ use Illuminate\Support\Facades\File;
  */
 class TextbookAiController extends Controller
 {
+    use Concerns\PhotoHelp;
+
     // ── Config ──────────────────────────────────────────────────────────────
     private string $dbPath;
     private string $ollamaUrl;

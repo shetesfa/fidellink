@@ -1,0 +1,225 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../core/api_client.dart';
+
+/// Take a photo of a question, then climb the hint ladder:
+/// hint -> textbook page -> similar example -> full solution.
+class PhotoHelpScreen extends StatefulWidget {
+  const PhotoHelpScreen({super.key});
+  @override
+  State<PhotoHelpScreen> createState() => _PhotoHelpScreenState();
+}
+
+class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
+  static const _subjects = [
+    'Mathematics', 'Biology', 'Chemistry', 'Physics', 'English', 'Amharic',
+    'General Science', 'History', 'Geography', 'Economics',
+    'Citizenship', 'Social Studies', 'Information Technology',
+  ];
+  static const _titles = ['ትንሽ ፍንጭ', 'የመፅሃፍ ገፅ', 'ተመሳሳይ ምሳሌ', 'ሙሉ መፍትሄ'];
+  static const _nextLabels = ['መፅሃፉን አሳየኝ', 'ተመሳሳይ ምሳሌ አሳየኝ', 'ሙከራዬን ላክና መፍትሄ አሳይ'];
+
+  final _api = ApiClient();
+  final _picker = ImagePicker();
+  final _attempt = TextEditingController();
+  final List<Map<String, dynamic>> _steps = [];
+
+  int _grade = 9;
+  String _subject = 'Mathematics';
+  String? _sessionId;
+  String _question = '';
+  String? _error;
+  bool _loading = false;
+
+  @override
+  void dispose() {
+    _attempt.dispose();
+    super.dispose();
+  }
+
+  // The server may try more than one AI model, so wait longer than usual.
+  Options get _slow => Options(receiveTimeout: const Duration(seconds: 150));
+
+  Future<void> _takePhoto(ImageSource source) async {
+    XFile? photo;
+    try {
+      // Resizing keeps the upload small for slow connections.
+      photo = await _picker.pickImage(source: source, maxWidth: 1600, imageQuality: 80);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'ካሜራውን ወይም ፎቶዎቹን መክፈት አልተቻለም።');
+      return;
+    }
+    if (photo == null || !mounted) return;
+
+    setState(() {
+      _loading = true;
+      _error = null;
+      _sessionId = null;
+      _question = '';
+      _steps.clear();
+      _attempt.clear();
+    });
+
+    final form = FormData.fromMap({
+      'photo': MultipartFile.fromBytes(await photo.readAsBytes(), filename: photo.name),
+      'grade': _grade,
+      'subject': _subject,
+      'language': 'am',
+    });
+    await _send(() => _api.dio.post('/ai/textbook/photo', data: form, options: _slow));
+  }
+
+  Future<void> _next() async {
+    if (_steps.length == 3 && _attempt.text.trim().length < 3) {
+      setState(() => _error = 'መጀመሪያ የራስህን ሙከራ ጻፍ።');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    await _send(() => _api.dio.post('/ai/textbook/photo/next',
+        data: {'session_id': _sessionId, 'attempt': _attempt.text.trim()}, options: _slow));
+  }
+
+  Future<void> _send(Future<Response> Function() call) async {
+    final res = await _api.safeCall(call);
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      final data = res.data;
+      if (res.success && data != null && data['session_id'] != null) {
+        _sessionId = data['session_id'] as String;
+        _question = data['question']?.toString() ?? '';
+        _steps.add(data);
+      } else {
+        _error = res.message.isNotEmpty ? res.message : 'አልተሳካም። እንደገና ሞክር።';
+      }
+    });
+  }
+
+  void _openPage(Map<String, dynamic> page) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog.fullscreen(
+        child: Stack(children: [
+          Positioned.fill(
+            child: InteractiveViewer(
+              maxScale: 5,
+              child: Image.network(
+                page['image_url'].toString(),
+                errorBuilder: (_, __, ___) => const Center(child: Text('ገፁ አልተጫነም።')),
+              ),
+            ),
+          ),
+          SafeArea(child: CloseButton(onPressed: () => Navigator.pop(ctx))),
+        ]),
+      ),
+    );
+  }
+
+  Widget _stepCard(int i) {
+    final step = _steps[i];
+    final pages = (step['pages'] as List?) ?? [];
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('ደረጃ ${i + 1} · ${_titles[i]}', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          MarkdownBody(data: step['response']?.toString() ?? '', selectable: true),
+          // Pages are shown once, on the textbook step.
+          if (i == 1)
+            for (final raw in pages)
+              Builder(builder: (_) {
+                final p = Map<String, dynamic>.from(raw as Map);
+                final printed = p['printed_page_number'];
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: OutlinedButton.icon(
+                    onPressed: () => _openPage(p),
+                    icon: const Icon(Icons.menu_book),
+                    label: Text('${p['subject']} G${p['grade']}'
+                        '${printed != null ? ' · ገፅ $printed' : ''} ክፈት'),
+                  ),
+                );
+              }),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canContinue = _sessionId != null && _steps.length < 4;
+    return Scaffold(
+      appBar: AppBar(title: const Text('ፎቶ አንስተህ ጠይቅ')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Row(children: [
+            DropdownButton<int>(
+              value: _grade,
+              items: [for (var g = 1; g <= 12; g++) DropdownMenuItem(value: g, child: Text('$gኛ ክፍል'))],
+              onChanged: _loading ? null : (v) => setState(() => _grade = v!),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: DropdownButton<String>(
+                isExpanded: true,
+                value: _subject,
+                items: [for (final s in _subjects) DropdownMenuItem(value: s, child: Text(s))],
+                onChanged: _loading ? null : (v) => setState(() => _subject = v!),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.icon(
+              onPressed: _loading ? null : () => _takePhoto(ImageSource.camera),
+              icon: const Icon(Icons.photo_camera),
+              label: const Text('ፎቶ አንሳ'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _loading ? null : () => _takePhoto(ImageSource.gallery),
+              icon: const Icon(Icons.photo_library),
+              label: const Text('ከስልክ ምረጥ'),
+            ),
+          ]),
+          if (_question.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Text('የተነበበው ጥያቄ፦\n$_question'),
+            ),
+          for (var i = 0; i < _steps.length; i++) _stepCard(i),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ),
+          if (_loading)
+            const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+          if (canContinue && !_loading) ...[
+            if (_steps.length == 3)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: TextField(
+                  controller: _attempt,
+                  minLines: 3,
+                  maxLines: 8,
+                  maxLength: 2000,
+                  decoration: const InputDecoration(labelText: 'የኔ ሙከራ', border: OutlineInputBorder()),
+                ),
+              ),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: _next, child: Text(_nextLabels[_steps.length - 1])),
+          ],
+        ],
+      ),
+    );
+  }
+}

@@ -5,6 +5,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import '../../core/api_client.dart';
 import '../../core/api_config.dart';
 import '../books/book_reader_screen.dart';
+import 'photo_help_screen.dart';
 
 // Modern Gemini / ChatGPT-inspired dark palette
 const _bg       = Color(0xFF0B0F1E);
@@ -689,6 +690,13 @@ class _AiScreenState extends State<AiScreen> {
         ),
       ),
       actions: [
+        IconButton(
+          icon: const Icon(Icons.photo_camera_rounded, color: _text2, size: 21),
+          tooltip: 'ፎቶ አንስተህ ጠይቅ',
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const PhotoHelpScreen()),
+          ),
+        ),
         IconButton(
           icon: const Icon(Icons.menu_book_rounded, color: _text2, size: 21),
           tooltip: 'Textbook Library',
