@@ -68,6 +68,13 @@ class _AiScreenState extends State<AiScreen> {
 
   static const _starterPrompts = [
     _StarterPrompt(
+      icon: Icons.menu_book_rounded,
+      color: Color(0xFFF472B6),
+      title: 'I did not understand a page',
+      subtitle: 'Type the page number: see the real book page + explanation',
+      prompt: 'I did not understand page ',
+    ),
+    _StarterPrompt(
       icon: Icons.lightbulb_outline_rounded,
       color: Color(0xFFFBBF24),
       title: 'Explain a concept',
@@ -225,6 +232,20 @@ class _AiScreenState extends State<AiScreen> {
                 'content': m.text,
               }).toList()
             : [];
+        // Remember the book pages shown in the last answer, so "I did not understand this
+        // part" / "quiz me on this page" keep working on the same pages.
+        final lastAi = _msgs.lastWhere(
+          (m) => m.isAi && m.pages.isNotEmpty,
+          orElse: () => _Msg(isAi: true, text: ''),
+        );
+        final lastPages = lastAi.pages
+            .take(4)
+            .map((p) => {
+                  'grade': p['grade'],
+                  'subject': p['subject'],
+                  'page_number': p['page_number'],
+                })
+            .toList();
         final activeSubject = (_isCollegeSelected && _selectedModuleOrChapter != null)
             ? _selectedModuleOrChapter!
             : _selectedSubject;
@@ -236,6 +257,7 @@ class _AiScreenState extends State<AiScreen> {
           'language': _language,
           'deep_think': _deepThink,
           'history': history,
+          'last_pages': lastPages,
         }));
         if (res.success && res.data != null) {
           result = res.data!;
@@ -898,25 +920,83 @@ class _AiScreenState extends State<AiScreen> {
                       ),
                     ..._buildAiResponseSegments(m),
                     if (m.pages.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: m.pages.map((p) {
-                          final pg = p['printed_page_number'] ?? p['page_number'];
-                          final g = (p['grade'] as num?)?.toInt() ?? 0;
-                          final gLabel = g >= 13 ? 'L${g - 12}' : 'G$g';
-                          return ActionChip(
-                            backgroundColor: _surface2,
-                            side: const BorderSide(color: _border),
-                            avatar: const Icon(Icons.menu_book_rounded, size: 14, color: _purpleL),
-                            label: Text(
-                              '$gLabel ${p['subject']} · Pg $pg',
-                              style: const TextStyle(color: _text1, fontSize: 11),
-                            ),
-                            onPressed: () => _showPageImage(p),
-                          );
-                        }).toList(),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'BOOK PAGES USED · tap to zoom',
+                        style: TextStyle(color: _text2, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 150,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: m.pages.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 10),
+                          itemBuilder: (_, idx) {
+                            final p = m.pages[idx];
+                            final pg = p['printed_page_number'] ?? p['page_number'];
+                            final g = (p['grade'] as num?)?.toInt() ?? 0;
+                            final gLabel = g >= 13 ? 'L${g - 12}' : 'G$g';
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => _showPageImage(p),
+                              child: Container(
+                                width: 108,
+                                clipBehavior: Clip.antiAlias,
+                                decoration: BoxDecoration(
+                                  color: _surface2,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: _border),
+                                ),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    if (p['image_url'] != null)
+                                      Image.network(
+                                        p['image_url'].toString(),
+                                        fit: BoxFit.cover,
+                                        alignment: Alignment.topCenter,
+                                        cacheWidth: 260,
+                                        errorBuilder: (_, __, ___) => const Center(
+                                          child: Icon(Icons.menu_book_rounded, color: _purpleL),
+                                        ),
+                                        loadingBuilder: (_, child, progress) => progress == null
+                                            ? child
+                                            : const Center(
+                                                child: SizedBox(
+                                                  width: 20,
+                                                  height: 20,
+                                                  child: CircularProgressIndicator(strokeWidth: 2, color: _purpleL),
+                                                ),
+                                              ),
+                                      ),
+                                    Positioned(
+                                      left: 0,
+                                      right: 0,
+                                      bottom: 0,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            begin: Alignment.topCenter,
+                                            end: Alignment.bottomCenter,
+                                            colors: [Colors.transparent, Colors.black.withValues(alpha: 0.85)],
+                                          ),
+                                        ),
+                                        child: Text(
+                                          '$gLabel ${p['subject']} · Pg $pg',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ),
                     ],
                     if (i == _msgs.length - 1 && m.actions.isNotEmpty && !_loading) ...[
@@ -1613,7 +1693,7 @@ class _InlineSourceImageCard extends StatefulWidget {
 }
 
 class _InlineSourceImageCardState extends State<_InlineSourceImageCard> {
-  bool _showFullPage = false;
+  late bool _showFullPage = widget.page['show_full'] == true;
 
   @override
   Widget build(BuildContext context) {
