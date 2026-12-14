@@ -72,7 +72,7 @@ trait PhotoHelp
         }
         $keywords = trim((string) ($parsed['keywords'] ?? '')) ?: $question;
         $topic    = trim((string) ($parsed['topic'] ?? '')) ?: $keywords;
-        Log::info('PhotoHelp read seconds: ' . round(microtime(true) - $started, 1));
+        Log::warning('PhotoHelp read seconds: ' . round(microtime(true) - $started, 1));
 
         // Gather several candidate pages; step 2 lets the AI pick the ones that really teach the idea.
         $pages = [];
@@ -140,7 +140,7 @@ trait PhotoHelp
         }
 
         if ($step === 2) {
-            [$text, $session['pages']] = $this->pickPages($text, $session['pages']);
+            [$text, $session['pages']] = $this->choosePages($session, $text);
         }
 
         $session['said'][$step] = $text;
@@ -160,17 +160,17 @@ trait PhotoHelp
         foreach ($s['pages'] as $i => $p) {
             $printed = $this->printedPageFor($p, (string) ($p['content_preview'] ?? ''));
             $label   = $printed !== null ? "book page {$printed}" : 'page number unknown';
-            $source .= '[P' . ($i + 1) . ", {$label}]\n" . mb_substr((string) ($p['content_preview'] ?? ''), 0, 2000) . "\n\n";
+            $source .= '[P' . ($i + 1) . ", Grade {$p['grade']}, {$label}]\n" . mb_substr((string) ($p['content_preview'] ?? ''), 0, 2000) . "\n\n";
         }
 
         $task = match ($step) {
             1 => "Give ONE small hint (at most 2 sentences) about which idea or method to use. Do not solve any part, do not name the correct choice, do not state the final answer or the direction of the result.",
             2 => ($source === ''
                 ? "Say honestly that no matching textbook page was found. Then explain the needed idea in general, in at most 4 sentences, without solving this question."
-                : "Explain the idea the student needs using the textbook text below, and say which book page to read (only a page number shown below). Use only the pages that really teach this idea and ignore the others. Keep the method from your first hint; if the book shows a different method, say clearly that it is another way to do the same thing. If no page teaches the idea, say so. Do not solve this question and do not state its answer. Never write the labels P1, P2 in your explanation.")
-                . " End with one last line exactly like 'USED: 1,3' listing the P numbers you used, or 'USED: none'.",
+                : "Explain the idea the student needs using the textbook text below, and say which book page to read (only a page number shown below). Use only the pages that really teach this idea and ignore the others. Keep the method from your first hint; if the book shows a different method, say clearly that it is another way to do the same thing. If a page is from a different grade than the student's, say clearly which grade's book it is. If no page teaches the idea, say so. Do not solve this question and do not state its answer. Never write the labels P1, P2 in your explanation.")
+                . " End with one last line exactly like 'USED: 1,3' listing the P labels you used (1 means [P1], 2 means [P2]) — never write book page numbers there — or 'USED: none'.",
             3 => "Make a SIMILAR question that tests exactly the same concept ({$s['topic']}) and is solved by the same method. Change only the numbers, substance or everyday example. Do not move to a neighbouring topic. Solve it step by step. Do not solve the student's own question.",
-            default => "First say what is right and what is wrong in the student's attempt, naming the first wrong line or idea. Then solve the question step by step, with the method used in your earlier messages, and give the final answer.",
+            default => "First say what is right and what is wrong in the student's attempt, naming the first wrong line or idea. Then solve the question step by step, with the method used in your earlier messages, and give the final answer. State the final answer once; never correct yourself in the middle of a sentence.",
         };
 
         $language = $s['language'] === 'am'
@@ -193,20 +193,205 @@ trait PhotoHelp
         $text = null;
         // One retry if the model leaks letters from unrelated alphabets; then strip them.
         for ($try = 0; $try < 2; $try++) {
-            $result = $this->aiRouter->ask($prompt, ['language' => $s['language'], 'skip_ollama' => true]);
+            // Students are waiting: give up early on a slow model and use the lighter one.
+            $result = $this->aiRouter->ask($prompt, [
+                'language' => $s['language'], 'skip_ollama' => true, 'first_timeout' => $step === 4 ? 20 : 10,
+            ]);
             if (empty($result['success'])) break;
             $text = (string) $result['response'];
             if (!preg_match($this->strayLetters(), $text)) break;
         }
-        Log::info("PhotoHelp step {$step} seconds: " . round(microtime(true) - $started, 1));
+        Log::warning("PhotoHelp step {$step} seconds: " . round(microtime(true) - $started, 1));
 
         return $text === null ? null : (string) preg_replace($this->strayLetters(), '', $text);
     }
 
-    /** Scripts that never belong in these answers. Single Greek letters (Δ, π) are allowed. */
+    /**
+     * Anything outside Ethiopic, Latin, short Greek and shared symbols is model noise
+     * (other alphabets and the "unknown character" mark).
+     */
     private function strayLetters(): string
     {
-        return '/[\p{Hebrew}\p{Arabic}\p{Khmer}\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Cyrillic}\p{Thai}\p{Devanagari}]+|\p{Greek}{3,}/u';
+        return '/[^\p{Latin}\p{Ethiopic}\p{Greek}\p{Common}\p{Inherited}]+|\x{FFFD}+|\p{Greek}{3,}/u';
+    }
+
+    /** The best teaching page of each nearby grade, strongest first. */
+    private function otherGradePages(array $s): array
+    {
+        $pages = [];
+        foreach ([-1, 1, -2, 2, -3, 3] as $offset) {
+            $grade = $s['grade'] + $offset;
+            if ($grade < 1 || $grade > 12) continue;
+
+            // Below grade 9 the sciences share one General Science book.
+            $subject = $grade <= 8 && in_array($s['subject'], ['Biology', 'Chemistry', 'Physics'], true)
+                ? 'General Science'
+                : $s['subject'];
+
+            $found = [];
+            foreach ([[$s['topic'], 'phrase'], [$s['topic'], 'and'], [$s['keywords'], 'and'], [$s['keywords'], 'or']] as [$term, $mode]) {
+                array_push($found, ...$this->searchTextbook($term, [$grade], [$subject], 'new_topic', '', $mode));
+            }
+            $best = $this->rankPages($s, $found)[0] ?? null;
+            if ($best !== null && $this->coversTopic($s, $best)) {
+                $pages[] = $best;
+            }
+        }
+
+        return array_slice($this->rankPages($s, $pages), 0, 4);
+    }
+
+    /**
+     * Decide which textbook pages to show at step 2. The AI's choice is checked against
+     * the page text, because a light model can pick an unrelated page or reject a good one.
+     * Returns [explanation, pages].
+     */
+    private function choosePages(array $s, string $raw): array
+    {
+        $this->logPages('candidates', $s['pages']);
+        Log::warning('PhotoHelp USED line: ' . (preg_match('/^[*\s]*USED\s*:.*$/mi', $raw, $m) ? trim($m[0]) : 'missing'));
+
+        [$text, $chosen] = $this->pickPages($raw, $s['pages']);
+        $chosen = array_values(array_filter($chosen, fn ($p) => $this->coversTopic($s, $p)));
+        if (!empty($chosen)) {
+            // The light model sometimes picks a lab/example page over the page that
+            // defines the idea; lead with the strongest covering page when it is
+            // clearly stronger than everything the model picked.
+            $best = $this->rankPages($s, $s['pages'])[0] ?? null;
+            if ($best !== null && $this->coversTopic($s, $best) && !in_array($best, $chosen, true)) {
+                [$bestHits, $bestDistinct] = $this->topicCoverage($s, $best);
+                $chosenDistinct = max(array_map(fn ($p) => $this->topicCoverage($s, $p)[1], $chosen));
+                $chosenHits = max(array_map(fn ($p) => $this->topicCoverage($s, $p)[0], $chosen));
+                if ($bestDistinct > $chosenDistinct || ($bestDistinct === $chosenDistinct && $bestHits > $chosenHits)) {
+                    $chosen = array_slice(array_merge([$best], $chosen), 0, 2);
+                }
+            }
+
+            return [$text . "\n\n" . $this->pageCitation($s, $chosen), $chosen];
+        }
+
+        // This grade's book clearly covers the topic even though the AI did not say so.
+        // "Clearly" means most of the topic's words appear, not just a generic word
+        // like "ions" repeated on an unrelated page (the G9 bonding-page failure).
+        $best = $this->rankPages($s, $s['pages'])[0] ?? null;
+        if ($best !== null) {
+            [$hits, $distinct, $stems] = $this->topicCoverage($s, $best);
+            Log::warning("PhotoHelp best candidate G{$best['grade']} {$best['subject']} pdf{$best['page_number']} hits={$hits} distinct={$distinct}/{$stems}");
+        }
+        if ($best !== null && $this->coversTopic($s, $best) && !$this->isExercisePage($best)) {
+            $note = $s['language'] === 'am' ? '📖 ሊረዳህ የሚችል ገፅ ከታች አለ።' : '📖 The page below may help.';
+
+            return [$text . "\n\n" . $note . "\n" . $this->pageCitation($s, [$best]), [$best]];
+        }
+
+        // Otherwise the idea is probably taught in a nearby grade.
+        $other = $this->otherGradePages($s);
+        if (!empty($other)) {
+            $this->logPages('other grades', $other);
+            $retry = $this->ladderText(['pages' => $other] + $s, 2);
+            if ($retry !== null) {
+                [$retryText, $picked] = $this->pickPages($retry, $other);
+                $picked = array_values(array_filter($picked, fn ($p) => $this->coversTopic($s, $p)));
+                if (!empty($picked)) {
+                    return [$retryText . "\n\n" . $this->pageCitation($s, $picked), $picked];
+                }
+            }
+        }
+
+        return [$text, []];
+    }
+
+    /** The topic's checkable word stems ("acids" -> "acid", "hydrogen" -> "hydrog"). */
+    private function topicStems(array $s): array
+    {
+        $skip = ['what', 'which', 'with', 'from', 'that', 'this', 'their', 'and', 'the', 'properties',
+            'property', 'definition', 'classification', 'concept', 'introduction', 'example', 'examples', 'solving'];
+        $words = preg_split('/[^\p{L}]+/u', mb_strtolower($s['topic'] . ' ' . $s['keywords']), -1, PREG_SPLIT_NO_EMPTY);
+        $stems = [];
+        foreach ($words as $word) {
+            $ethiopic = preg_match('/\p{Ethiopic}/u', $word) === 1;
+            if (in_array($word, $skip, true) || mb_strlen($word) < ($ethiopic ? 2 : 4)) continue;
+            // "acids" and "bases" should also match "acid" and "base".
+            $stems[] = $ethiopic ? $word : mb_substr(mb_strlen($word) > 4 ? rtrim($word, 's') : $word, 0, 6);
+        }
+
+        return array_values(array_unique($stems));
+    }
+
+    /** [total hits, distinct stems present, stem count] for a page. */
+    private function topicCoverage(array $s, array $page): array
+    {
+        $stems = $this->topicStems($s);
+        if (empty($stems)) return [1, 1, 0]; // nothing to check against
+
+        $text = mb_strtolower((string) ($page['content_preview'] ?? ''));
+        $hits = 0;
+        $distinct = 0;
+        foreach ($stems as $stem) {
+            $count = mb_substr_count($text, $stem);
+            $hits += $count;
+            if ($count > 0) $distinct++;
+        }
+
+        return [$hits, $distinct, count($stems)];
+    }
+
+    /** How often the topic's words appear on a page. */
+    private function topicHits(array $s, array $page): int
+    {
+        return $this->topicCoverage($s, $page)[0];
+    }
+
+    /**
+     * A page covers the topic only when at least half of the topic's words
+     * actually appear on it. Total hits alone let generic words ("ions",
+     * "hydrogen") pass an unrelated bonding page for an acids question.
+     */
+    private function coversTopic(array $s, array $page): bool
+    {
+        [$hits, $distinct, $stems] = $this->topicCoverage($s, $page);
+        if ($stems === 0) return true;
+
+        return $hits >= 4 && $distinct >= (int) ceil($stems / 2);
+    }
+
+    /** Server-written citation so the named page always matches the shown page. */
+    private function pageCitation(array $s, array $pages): string
+    {
+        $parts = [];
+        foreach ($pages as $p) {
+            $printed = $this->printedPageFor($p, (string) ($p['content_preview'] ?? ''));
+            $parts[] = $s['language'] === 'am'
+                ? "የ{$p['grade']}ኛ ክፍል {$p['subject']} መጽሐፍ" . ($printed !== null ? " ገጽ {$printed}" : '')
+                : "Grade {$p['grade']} {$p['subject']} book" . ($printed !== null ? " page {$printed}" : '');
+        }
+        $joined = implode($s['language'] === 'am' ? '፣ ' : ', ', $parts);
+
+        return $s['language'] === 'am' ? "📖 አንብብ፦ {$joined}።" : "📖 Read: {$joined}.";
+    }
+
+    private function isExercisePage(array $page): bool
+    {
+        return preg_match('/exercise|review questions|መልመጃ/iu', mb_substr((string) ($page['content_preview'] ?? ''), 0, 400)) === 1;
+    }
+
+    /** Pages covering most of the topic's words first; equal scores keep their order. */
+    private function rankPages(array $s, array $pages): array
+    {
+        $score = function ($p) use ($s) {
+            [$hits, $distinct] = $this->topicCoverage($s, $p);
+
+            return $distinct * 10 + min($hits, 30) - ($this->isExercisePage($p) ? 5 : 0);
+        };
+        usort($pages, fn ($a, $b) => $score($b) <=> $score($a));
+
+        return $pages;
+    }
+
+    private function logPages(string $label, array $pages): void
+    {
+        $list = array_map(fn ($p) => "G{$p['grade']} {$p['subject']} pdf{$p['page_number']}", $pages);
+        Log::warning("PhotoHelp {$label}: " . implode(', ', $list));
     }
 
     /** Read the "USED: 1,3" line: show only pages the AI actually relied on. */
@@ -216,9 +401,22 @@ trait PhotoHelp
             return [$text, array_slice($pages, 0, 2)];
         }
         preg_match_all('/\d+/', $m[1], $n);
+        // The model sometimes writes book page numbers instead of P labels
+        // ("USED: 66, 67" for printed pages 66/67) — accept both meanings.
+        $byPrinted = [];
+        $byPdf = [];
+        foreach ($pages as $p) {
+            $printed = $this->printedPageFor($p, (string) ($p['content_preview'] ?? ''));
+            if ($printed !== null) $byPrinted[$printed] ??= $p;
+            $byPdf[(int) $p['page_number']] ??= $p;
+        }
         $chosen = [];
         foreach (array_unique($n[0]) as $number) {
-            if (isset($pages[$number - 1])) $chosen[] = $pages[$number - 1];
+            $number = (int) $number;
+            $page = $number <= count($pages)
+                ? ($pages[$number - 1] ?? null)
+                : ($byPrinted[$number] ?? $byPdf[$number] ?? null);
+            if ($page !== null && !in_array($page, $chosen, true)) $chosen[] = $page;
         }
 
         return [trim(str_replace($m[0], '', $text)), array_slice($chosen, 0, 2)];
@@ -227,7 +425,7 @@ trait PhotoHelp
     /** Only Gemini can see images; a text-only fallback would invent a question. */
     private function askVision(string $prompt, array $images): ?string
     {
-        $result = $this->aiRouter->ask($prompt, ['images' => $images, 'skip_ollama' => true]);
+        $result = $this->aiRouter->ask($prompt, ['images' => $images, 'skip_ollama' => true, 'first_timeout' => 15]);
 
         return !empty($result['success']) && stripos((string) ($result['provider'] ?? ''), 'gemini') !== false
             ? (string) $result['response']
