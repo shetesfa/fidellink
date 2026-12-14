@@ -99,6 +99,27 @@ class PhotoLearningTest extends TestCase
         $this->getJson('/api/ai/textbook/learn/gaps')->assertOk()->assertJson(['gaps' => []]);
     }
 
+    public function test_page_choice_is_checked_against_the_page_text(): void
+    {
+        $controller = app(\App\Http\Controllers\Api\TextbookAiController::class);
+        $call = fn (string $method, ...$args) => (new \ReflectionMethod($controller, $method))->invoke($controller, ...$args);
+        $page = fn (int $grade, int $number, string $text) => [
+            'grade' => $grade, 'subject' => 'Chemistry', 'page_number' => $number, 'content_preview' => $text,
+        ];
+        $session = ['topic' => 'properties of acids and bases', 'keywords' => 'acid base', 'language' => 'am'];
+
+        $bonding = $page(9, 162, 'Chemical bonding and electrons.');
+        $exercise = $page(8, 51, 'Exercise 3.6 acid');
+        $teaching = $page(10, 130, 'Classification of acids. A binary acid ... an oxy acid ... a base ...');
+
+        $this->assertSame(0, $call('topicHits', $session, $bonding));
+        $this->assertSame(130, $call('rankPages', $session, [$exercise, $teaching])[0]['page_number']);
+
+        // "USED: none" does not hide a page that clearly teaches the topic.
+        [, $pages] = $call('choosePages', $session + ['pages' => [$teaching]], "not here\nUSED: none");
+        $this->assertSame(130, $pages[0]['page_number']);
+    }
+
     public function test_review_schedule_is_three_days_seven_days_then_mastered(): void
     {
         $gap = LearningGap::create([

@@ -140,21 +140,7 @@ trait PhotoHelp
         }
 
         if ($step === 2) {
-            [$text, $session['pages']] = $this->pickPages($text, $session['pages']);
-
-            // Not in this grade's book? The idea is often taught a year or two earlier or later.
-            if (empty($session['pages'])) {
-                $other = $this->otherGradePages($session);
-                if (!empty($other)) {
-                    $retry = $this->ladderText(['pages' => $other] + $session, 2);
-                    if ($retry !== null) {
-                        [$retryText, $chosen] = $this->pickPages($retry, $other);
-                        if (!empty($chosen)) {
-                            [$text, $session['pages']] = [$retryText, $chosen];
-                        }
-                    }
-                }
-            }
+            [$text, $session['pages']] = $this->choosePages($session, $text);
         }
 
         $session['said'][$step] = $text;
@@ -229,7 +215,7 @@ trait PhotoHelp
         return '/[^\p{Latin}\p{Ethiopic}\p{Greek}\p{Common}\p{Inherited}]+|\x{FFFD}+|\p{Greek}{3,}/u';
     }
 
-    /** Best candidate page from each nearby grade, closest and earlier grades first. */
+    /** The best teaching page of each nearby grade, strongest first. */
     private function otherGradePages(array $s): array
     {
         $pages = [];
@@ -242,17 +228,98 @@ trait PhotoHelp
                 ? 'General Science'
                 : $s['subject'];
 
+            $found = [];
             foreach ([[$s['topic'], 'phrase'], [$s['topic'], 'and'], [$s['keywords'], 'and']] as [$term, $mode]) {
-                $found = $this->searchTextbook($term, [$grade], [$subject], 'new_topic', '', $mode);
-                if (!empty($found)) {
-                    $pages[] = $found[0];
-                    break;
-                }
+                array_push($found, ...$this->searchTextbook($term, [$grade], [$subject], 'new_topic', '', $mode));
             }
-            if (count($pages) >= 4) break;
+            $best = $this->rankPages($s, $found)[0] ?? null;
+            if ($best !== null && $this->topicHits($s, $best) > 0) {
+                $pages[] = $best;
+            }
         }
 
+        return array_slice($this->rankPages($s, $pages), 0, 4);
+    }
+
+    /**
+     * Decide which textbook pages to show at step 2. The AI's choice is checked against
+     * the page text, because a light model can pick an unrelated page or reject a good one.
+     * Returns [explanation, pages].
+     */
+    private function choosePages(array $s, string $raw): array
+    {
+        $this->logPages('candidates', $s['pages']);
+        Log::warning('PhotoHelp USED line: ' . (preg_match('/^[*\s]*USED\s*:.*$/mi', $raw, $m) ? trim($m[0]) : 'missing'));
+
+        [$text, $chosen] = $this->pickPages($raw, $s['pages']);
+        $chosen = array_values(array_filter($chosen, fn ($p) => $this->topicHits($s, $p) > 0));
+        if (!empty($chosen)) {
+            return [$text, $chosen];
+        }
+
+        // This grade's book clearly covers the topic even though the AI did not say so.
+        $best = $this->rankPages($s, $s['pages'])[0] ?? null;
+        if ($best !== null && $this->topicHits($s, $best) >= 4 && !$this->isExercisePage($best)) {
+            $note = $s['language'] === 'am' ? '📖 ሊረዳህ የሚችል ገፅ ከታች አለ።' : '📖 The page below may help.';
+
+            return [$text . "\n\n" . $note, [$best]];
+        }
+
+        // Otherwise the idea is probably taught in a nearby grade.
+        $other = $this->otherGradePages($s);
+        if (!empty($other)) {
+            $this->logPages('other grades', $other);
+            $retry = $this->ladderText(['pages' => $other] + $s, 2);
+            if ($retry !== null) {
+                [$retryText, $picked] = $this->pickPages($retry, $other);
+                $picked = array_values(array_filter($picked, fn ($p) => $this->topicHits($s, $p) > 0));
+                if (!empty($picked)) {
+                    return [$retryText, $picked];
+                }
+            }
+        }
+
+        return [$text, []];
+    }
+
+    /** How often the topic's words appear on a page. */
+    private function topicHits(array $s, array $page): int
+    {
+        $skip = ['what', 'which', 'with', 'from', 'that', 'this', 'their', 'and', 'the', 'properties',
+            'property', 'definition', 'classification', 'concept', 'introduction', 'example', 'examples', 'solving'];
+        $words = preg_split('/[^\p{L}]+/u', mb_strtolower($s['topic'] . ' ' . $s['keywords']), -1, PREG_SPLIT_NO_EMPTY);
+        $stems = [];
+        foreach ($words as $word) {
+            $ethiopic = preg_match('/\p{Ethiopic}/u', $word) === 1;
+            if (in_array($word, $skip, true) || mb_strlen($word) < ($ethiopic ? 2 : 4)) continue;
+            // "acids" and "bases" should also match "acid" and "base".
+            $stems[] = $ethiopic ? $word : mb_substr(mb_strlen($word) > 4 ? rtrim($word, 's') : $word, 0, 6);
+        }
+        if (empty($stems)) return 1; // nothing to check against
+
+        $text = mb_strtolower((string) ($page['content_preview'] ?? ''));
+
+        return array_sum(array_map(fn ($stem) => mb_substr_count($text, $stem), array_unique($stems)));
+    }
+
+    private function isExercisePage(array $page): bool
+    {
+        return preg_match('/exercise|review questions|መልመጃ/iu', mb_substr((string) ($page['content_preview'] ?? ''), 0, 400)) === 1;
+    }
+
+    /** Teaching pages that talk most about the topic first; equal scores keep their order. */
+    private function rankPages(array $s, array $pages): array
+    {
+        $score = fn ($p) => min($this->topicHits($s, $p), 10) - ($this->isExercisePage($p) ? 5 : 0);
+        usort($pages, fn ($a, $b) => $score($b) <=> $score($a));
+
         return $pages;
+    }
+
+    private function logPages(string $label, array $pages): void
+    {
+        $list = array_map(fn ($p) => "G{$p['grade']} {$p['subject']} pdf{$p['page_number']}", $pages);
+        Log::warning("PhotoHelp {$label}: " . implode(', ', $list));
     }
 
     /** Read the "USED: 1,3" line: show only pages the AI actually relied on. */

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AiProvider;
 use App\Models\AiUsage;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Carbon;
 
@@ -147,6 +148,9 @@ class AiRouterService
         }
 
         foreach ($candidates as $index => $candidateModel) {
+            // A model that just ran out of quota is skipped for a while (never the last one).
+            if ($index < count($candidates) - 1 && Cache::has("gemini_quota:{$candidateModel}")) continue;
+
             $useImages = !empty($images) && !str_starts_with($candidateModel, 'gemma-');
             $payload = [
                 'contents' => $useImages ? $contentsWithImages : $contents,
@@ -176,6 +180,9 @@ class AiRouterService
                         return $text;
                     }
                 } else {
+                    if ($response->status() === 429) {
+                        Cache::put("gemini_quota:{$candidateModel}", true, now()->addMinutes(15));
+                    }
                     Log::warning("Gemini API ({$candidateModel}) error ({$response->status()}): " . $response->body());
                 }
             } catch (\Exception $e) {
