@@ -45,13 +45,17 @@ trait RootFinder
         foreach (array_slice((array) ($data['chain'] ?? []), 0, 3) as $item) {
             $check = $this->cleanCheck($item);
             $level = (int) ($item['grade'] ?? 0);
-            $topic = trim((string) ($item['topic'] ?? ''));
+            $topicRaw = $item['topic'] ?? '';
+            $topic = trim(is_array($topicRaw) ? implode(' ', array_map('strval', $topicRaw)) : (string) $topicRaw);
             if ($check === null || $topic === '' || $level < 1 || $level > $grade) continue;
+
+            $keywordsRaw = $item['keywords'] ?? '';
+            $keywords = trim(is_array($keywordsRaw) ? implode(' ', array_map('strval', $keywordsRaw)) : (string) $keywordsRaw);
 
             $chain[] = $check + [
                 'grade'    => $level,
                 'topic'    => mb_substr($topic, 0, 190),
-                'keywords' => trim((string) ($item['keywords'] ?? '')) ?: $topic,
+                'keywords' => $keywords !== '' ? $keywords : $topic,
             ];
         }
         if (empty($chain)) {
