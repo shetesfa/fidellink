@@ -76,6 +76,9 @@ trait PhotoHelp
 
         // Gather several candidate pages; step 2 lets the AI pick the ones that really teach the idea.
         $pages = [];
+        foreach ($this->findDefinitionPages(['topic' => $topic, 'keywords' => $keywords], $grade, $subject) as $page) {
+            $pages[$page['subject'] . ':' . $page['page_number']] = $page;
+        }
         foreach ([[$topic, 'phrase'], [$topic, 'and'], [$keywords, 'and'], [$keywords, 'or']] as [$term, $mode]) {
             $found = $this->searchTextbook($term, [$grade], [$subject], 'new_topic', '', $mode);
             foreach (array_slice($found, 0, 2) as $page) {
@@ -228,7 +231,7 @@ trait PhotoHelp
                 ? 'General Science'
                 : $s['subject'];
 
-            $found = [];
+            $found = $this->findDefinitionPages($s, $grade, $subject);
             foreach ([[$s['topic'], 'phrase'], [$s['topic'], 'and'], [$s['keywords'], 'and'], [$s['keywords'], 'or']] as [$term, $mode]) {
                 array_push($found, ...$this->searchTextbook($term, [$grade], [$subject], 'new_topic', '', $mode));
             }
@@ -414,11 +417,61 @@ trait PhotoHelp
         $score = function ($p) use ($s) {
             [$hits, $distinct] = $this->topicCoverage($s, $p);
 
-            return $distinct * 10 + min($hits, 30) - ($this->isExercisePage($p) ? 5 : 0);
+            // A page that defines or classifies the idea teaches it; one that only mentions it often does not.
+            $bonus = $this->isDefinitionPage($s, $p) ? 20 : 0;
+
+            return $distinct * 10 + min($hits, 30) + $bonus - ($this->isExercisePage($p) ? 5 : 0);
         };
         usort($pages, fn ($a, $b) => $score($b) <=> $score($a));
 
         return $pages;
+    }
+
+    private function isDefinitionPage(array $s, array $page): bool
+    {
+        $head = $this->topicStems($s)[0] ?? '';
+        if ($head === '') return false;
+        $h = preg_quote($head, '/');
+
+        return preg_match(
+            "/\\b(definition|classification|nomenclature|naming|properties|types)\\s+of\\s+(\\w+\\s+){0,2}{$h}"
+            . "|\\b{$h}\\w*\\s+(is|are)\\s+(defined|classified|substances|compounds)/iu",
+            (string) ($page['content_preview'] ?? '')
+        ) === 1;
+    }
+
+    /** Look straight for "classification of acids"-style headings, which ranked search can miss. */
+    private function findDefinitionPages(array $s, int $grade, string $subject): array
+    {
+        $head = $this->topicStems($s)[0] ?? '';
+        $db = $head === '' ? null : $this->openDb();
+
+        return $db ? $this->definitionPages($db, $head, $grade, $subject) : [];
+    }
+
+    private function definitionPages(\PDO $db, string $head, int $grade, string $subject): array
+    {
+        $patterns = [
+            "definition of {$head}", "classification of {$head}", "naming {$head}", "properties of {$head}",
+            "{$head}s are defined", "{$head}s are classified",
+        ];
+        $likes = implode(' OR ', array_fill(0, count($patterns), 'content LIKE ?'));
+
+        try {
+            // page_number > 8 leaves out the cover and table of contents.
+            $stmt = $db->prepare(
+                'SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 4000) AS content_preview, image_path '
+                . "FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number > 8 AND ({$likes}) "
+                . 'ORDER BY page_number LIMIT 4'
+            );
+            $stmt->execute([$grade, "%{$subject}%", ...array_map(fn ($p) => "%{$p}%", $patterns)]);
+
+            return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        } catch (\Exception $e) {
+            Log::warning('PhotoHelp definition search: ' . $e->getMessage());
+
+            return [];
+        }
     }
 
     private function logPages(string $label, array $pages): void

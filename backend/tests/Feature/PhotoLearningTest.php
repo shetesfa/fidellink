@@ -120,6 +120,26 @@ class PhotoLearningTest extends TestCase
         $this->assertSame(130, $pages[0]['page_number']);
     }
 
+    public function test_definition_pages_are_found_and_ranked_first(): void
+    {
+        $controller = app(\App\Http\Controllers\Api\TextbookAiController::class);
+        $call = fn (string $method, ...$args) => (new \ReflectionMethod($controller, $method))->invoke($controller, ...$args);
+        $session = ['topic' => 'properties of acids and bases', 'keywords' => 'acid base'];
+
+        $db = new \PDO('sqlite::memory:', null, null, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]);
+        $db->exec('CREATE TABLE textbook_pages (grade INTEGER, subject TEXT, page_number INTEGER, chapter TEXT, content TEXT, image_path TEXT)');
+        $db->exec("INSERT INTO textbook_pages VALUES
+            (10, 'Chemistry', 130, '', 'Classification of Acids. A binary acid contains a base ...', ''),
+            (10, 'Chemistry', 168, '', 'This herbicide is an acid. acid acid acid acid base', ''),
+            (10, 'Chemistry', 4, '', 'Contents: classification of acids', '')");
+
+        $found = $call('definitionPages', $db, 'acid', 10, 'Chemistry');
+        $this->assertSame([130], array_map(fn ($p) => (int) $p['page_number'], $found));
+
+        $mentions = ['page_number' => 168, 'content_preview' => 'herbicide acid acid acid acid acid acid acid acid base'];
+        $this->assertSame(130, (int) $call('rankPages', $session, [$mentions, $found[0]])[0]['page_number']);
+    }
+
     public function test_review_schedule_is_three_days_seven_days_then_mastered(): void
     {
         $gap = LearningGap::create([
