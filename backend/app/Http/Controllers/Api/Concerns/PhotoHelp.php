@@ -298,6 +298,16 @@ trait PhotoHelp
         if (!empty($other)) {
             $this->logPages('other grades', $other);
             $retry = $this->ladderText(['pages' => $other] + $s, 2);
+            if ($retry === null) {
+                // AI unavailable (e.g. quota): still show the strongest covering
+                // page from the other grades instead of no page at all.
+                $strongest = $this->rankPages($s, $other)[0] ?? null;
+                if ($strongest !== null && $this->coversTopic($s, $strongest)) {
+                    $note = $s['language'] === 'am' ? '📖 ሊረዳህ የሚችል ገፅ ከታች አለ።' : '📖 The page below may help.';
+
+                    return [$text . "\n\n" . $note . "\n" . $this->pageCitation($s, [$strongest]), [$strongest]];
+                }
+            }
             if ($retry !== null) {
                 [$retryText, $picked] = $this->pickPages($retry, $other);
                 $picked = array_values(array_filter($picked, fn ($p) => $this->coversTopic($s, $p)));
