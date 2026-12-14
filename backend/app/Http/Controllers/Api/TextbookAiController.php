@@ -2138,6 +2138,11 @@ class TextbookAiController extends Controller
             $searchQuery = $intent === 'new_topic' ? $question : trim($question . ' ' . $ownTopic);
             if (in_array($intent, ['short_note', 'definition', 'formula', 'compare', 'summarize'], true)) {
                 $searchQuery = $ownTopic;
+                // extractTopic strips "unit 1"; unit summaries need the number
+                // so the per-grade unit lookup can run.
+                if ($intent === 'summarize' && preg_match('/\bunit\s*(\d+)/i', $question, $um)) {
+                    $searchQuery = trim($ownTopic . ' unit ' . $um[1]);
+                }
             }
         } else {
             $searchQuery = $historyTopic !== '' ? $historyTopic : $question;
