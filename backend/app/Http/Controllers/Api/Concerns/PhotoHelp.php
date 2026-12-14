@@ -249,6 +249,11 @@ trait PhotoHelp
     private function choosePages(array $s, string $raw): array
     {
         $this->logPages('candidates', $s['pages']);
+        foreach ($s['pages'] as $p) {
+            [$h, $d, $n] = $this->topicCoverage($s, $p);
+            Log::warning("PhotoHelp coverage G{$p['grade']} {$p['subject']} pdf{$p['page_number']} hits={$h} distinct={$d}/{$n} covers=" . ($this->coversTopic($s, $p) ? 'yes' : 'no'));
+        }
+        Log::warning('PhotoHelp topic: ' . $s['topic'] . ' | stems: ' . implode(',', $this->topicStems($s)));
         Log::warning('PhotoHelp USED line: ' . (preg_match('/^[*\s]*USED\s*:.*$/mi', $raw, $m) ? trim($m[0]) : 'missing'));
 
         [$text, $chosen] = $this->pickPages($raw, $s['pages']);
@@ -352,7 +357,14 @@ trait PhotoHelp
         [$hits, $distinct, $stems] = $this->topicCoverage($s, $page);
         if ($stems === 0) return true;
 
-        return $hits >= 4 && $distinct >= (int) ceil($stems / 2);
+        // The topic's head word (first stem, from the topic itself) must appear,
+        // unless most of the topic's words do: a bonding exercise page full of
+        // "cation/anion" matched the generic stem "ion" for an acids question.
+        $head = $this->topicStems($s)[0] ?? '';
+        $headHits = $head === '' ? 1 : mb_substr_count(mb_strtolower((string) ($page['content_preview'] ?? '')), $head);
+
+        return $hits >= 4 && $distinct >= (int) ceil($stems / 2)
+            && ($headHits > 0 || $distinct >= (int) ceil($stems * 2 / 3));
     }
 
     /** Server-written citation so the named page always matches the shown page. */
