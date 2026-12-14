@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\File;
 class TextbookAiController extends Controller
 {
     use Concerns\PhotoHelp;
+    use Concerns\RootFinder;
 
     // ── Config ──────────────────────────────────────────────────────────────
     private string $dbPath;
@@ -312,6 +313,10 @@ class TextbookAiController extends Controller
         // Tutor answers depend on the conversation and on the exact pages, so they are never cached.
         $useCache = $presetPages === null && !in_array($intent, ['page_explain', 'followup_part', 'simplify'], true);
         $cached = $useCache ? $this->getCachedResponse($cacheKey) : null;
+        // A cached answer cut off mid-sentence must not be served forever.
+        if ($cached !== null && $intent === 'summarize' && mb_strlen(trim((string) $cached['response'])) < 500) {
+            $cached = null;
+        }
         if ($cached !== null) {
             return response()->json([
                 'success'           => true,
@@ -346,7 +351,10 @@ class TextbookAiController extends Controller
         }
         if ($routerResponse['success'] && !str_contains($routerResponse['provider'] ?? '', 'EduLink Educational AI')) {
             $providerName = $routerResponse['provider'] ?? 'ፊደልሊንክ Cloud AI';
-            if ($useCache) {
+            // Only cache complete answers: a truncated summary (provider cut
+            // off mid-word) would otherwise be served forever.
+            $respLen = mb_strlen(trim((string) $routerResponse['response']));
+            if ($useCache && $respLen >= ($intent === 'summarize' ? 500 : 200)) {
                 $this->saveCachedResponse($cacheKey, $routerResponse['response'], $providerName);
             }
             $answerText = $this->injectSourceTags($intent, (string) $routerResponse['response'], count($pages));
@@ -927,15 +935,34 @@ class TextbookAiController extends Controller
                 // Skip table-of-contents rows (unit listed on page ~4)
                 $secSql .= " AND ts.page_number > 10";
             }
-            $secSql .= " ORDER BY ts.page_number ASC LIMIT 3";
 
             try {
-                $stmt = $db->prepare($secSql);
-                $stmt->execute($secParams);
-                $secRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-                if (!empty($secRows)) {
-                    $this->exactMatched = true;
-                    return $this->fetchPagesWithAdjacent($db, $secRows, 4);
+                if ($itemType === 'unit' && count($grades) > 1) {
+                    // Multi-grade unit summary: take EACH selected grade's own unit
+                    // start, not the 3 lowest pages across all grades (which showed
+                    // only Grade 3/4 pages for a Grades 1-6 request).
+                    $secRows = [];
+                    $perGradeSql = str_replace("ts.grade IN ({$gradePlaceholders})", 'ts.grade = ?', $secSql)
+                        . " ORDER BY ts.page_number ASC LIMIT 1";
+                    $stmt = $db->prepare($perGradeSql);
+                    foreach ($grades as $g) {
+                        $stmt->execute([(int) $g, $itemType, $itemNum, "{$itemNum}%", ...array_slice($secParams, count($grades) + 3)]);
+                        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+                        if ($row) $secRows[] = $row;
+                    }
+                    if (!empty($secRows)) {
+                        $this->exactMatched = true;
+                        return $this->fetchPagesWithAdjacent($db, $secRows, max(4, count($secRows) * 2));
+                    }
+                } else {
+                    $secSql .= " ORDER BY ts.page_number ASC LIMIT 3";
+                    $stmt = $db->prepare($secSql);
+                    $stmt->execute($secParams);
+                    $secRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+                    if (!empty($secRows)) {
+                        $this->exactMatched = true;
+                        return $this->fetchPagesWithAdjacent($db, $secRows, 4);
+                    }
                 }
             } catch (\Exception $e) {
                 Log::warning('Indexed section search warning: ' . $e->getMessage());
@@ -2129,7 +2156,8 @@ class TextbookAiController extends Controller
             'definition'   => "The student wants a DEFINITION of '{$resolvedTopic}'. Give the textbook definition first (quote or close paraphrase with page citation), then a simple explanation and one example.",
             'formula'      => "The student wants a FORMULA related to '{$resolvedTopic}'. Give the formula clearly, define every symbol, and show one worked example from the textbook pages with page citation. If the formula is not in the sources, say so plainly.",
             'compare'      => "The student wants a COMPARISON: '{$question}'. Present similarities and differences in a clear table or paired bullet points, grounded only in the textbook sources, with page citations.",
-            'summarize'    => "The student wants a SUMMARY of '{$resolvedTopic}'. Summarize the main ideas from the textbook pages in order, short and clear, with page citations.",
+            'summarize'    => "The student wants a SUMMARY of '{$resolvedTopic}'. Summarize the main ideas from the textbook pages in order, short and clear, with page citations."
+                . (count($grades) > 1 ? " The student selected several grades (" . implode(', ', $gradeLabels) . "): give EACH grade its own short headed section using only that grade's pages above; if a selected grade has no page in the sources, say plainly that its pages were not found instead of skipping it silently. Do not merge different grades into one explanation." : ''),
             default        => "Automatically detect the topic or exercise in the student's question. Provide a thorough, step-by-step explanation grounded in the textbook pages above, include any worked examples or exercise solutions found on those pages, and cite each page number clearly.",
         };
 
