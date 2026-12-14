@@ -86,7 +86,7 @@ class AiRouterService
 
             try {
                 $handler = $this->handlers[$key];
-                $response = $this->$handler($messages, $systemPrompt, $provider->model_name, $images);
+                $response = $this->$handler($messages, $systemPrompt, $provider->model_name, $images, $options['first_timeout'] ?? null);
 
                 if ($response) {
                     $this->trackUsage($key, $userId);
@@ -111,7 +111,7 @@ class AiRouterService
         ];
     }
 
-    private function callGemini(array $messages, string $system, ?string $model, array $images = []): ?string
+    private function callGemini(array $messages, string $system, ?string $model, array $images = [], ?int $firstTimeout = null): ?string
     {
         $key = config('services.gemini.api_key');
         $primary = $model ?: config('services.gemini.model', 'gemini-flash-lite-latest');
@@ -146,7 +146,7 @@ class AiRouterService
             }
         }
 
-        foreach ($candidates as $candidateModel) {
+        foreach ($candidates as $index => $candidateModel) {
             $useImages = !empty($images) && !str_starts_with($candidateModel, 'gemma-');
             $payload = [
                 'contents' => $useImages ? $contentsWithImages : $contents,
@@ -164,7 +164,7 @@ class AiRouterService
                 $response = Http::withHeaders([
                     'X-goog-api-key' => $key,
                     'Content-Type' => 'application/json',
-                ])->timeout(!empty($images) ? 40 : 28)->post(
+                ])->timeout($index === 0 && $firstTimeout ? $firstTimeout : (!empty($images) ? 40 : 28))->post(
                     "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent",
                     $payload
                 );

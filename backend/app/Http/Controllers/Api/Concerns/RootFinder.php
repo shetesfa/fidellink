@@ -222,7 +222,7 @@ trait RootFinder
     private function askJson(string $prompt, string $language): ?array
     {
         for ($try = 0; $try < 2; $try++) {
-            $result = $this->aiRouter->ask($prompt, ['language' => $language, 'skip_ollama' => true]);
+            $result = $this->aiRouter->ask($prompt, ['language' => $language, 'skip_ollama' => true, 'first_timeout' => 15]);
             if (empty($result['success'])) return null;
 
             $text = (string) preg_replace($this->strayLetters(), '', (string) $result['response']);

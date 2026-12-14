@@ -207,7 +207,10 @@ trait PhotoHelp
         $text = null;
         // One retry if the model leaks letters from unrelated alphabets; then strip them.
         for ($try = 0; $try < 2; $try++) {
-            $result = $this->aiRouter->ask($prompt, ['language' => $s['language'], 'skip_ollama' => true]);
+            // Students are waiting: give up early on a slow model and use the lighter one.
+            $result = $this->aiRouter->ask($prompt, [
+                'language' => $s['language'], 'skip_ollama' => true, 'first_timeout' => $step === 4 ? 20 : 10,
+            ]);
             if (empty($result['success'])) break;
             $text = (string) $result['response'];
             if (!preg_match($this->strayLetters(), $text)) break;
@@ -270,7 +273,7 @@ trait PhotoHelp
     /** Only Gemini can see images; a text-only fallback would invent a question. */
     private function askVision(string $prompt, array $images): ?string
     {
-        $result = $this->aiRouter->ask($prompt, ['images' => $images, 'skip_ollama' => true]);
+        $result = $this->aiRouter->ask($prompt, ['images' => $images, 'skip_ollama' => true, 'first_timeout' => 15]);
 
         return !empty($result['success']) && stripos((string) ($result['provider'] ?? ''), 'gemini') !== false
             ? (string) $result['response']
