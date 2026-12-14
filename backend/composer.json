@@ -11,7 +11,8 @@
         "spatie/laravel-permission": "^6.9",
         "guzzlehttp/guzzle": "^7.8",
         "firebase/php-jwt": "^7.0",
-        "symfony/brevo-mailer": "^7.4"
+        "symfony/brevo-mailer": "^7.4",
+        "symfony/http-client": "^7.4"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",
