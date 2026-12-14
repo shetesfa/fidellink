@@ -232,6 +232,10 @@ trait PhotoHelp
             foreach ([[$s['topic'], 'phrase'], [$s['topic'], 'and'], [$s['keywords'], 'and'], [$s['keywords'], 'or']] as [$term, $mode]) {
                 array_push($found, ...$this->searchTextbook($term, [$grade], [$subject], 'new_topic', '', $mode));
             }
+            // Skip front matter and unit start-up pages: they mention the topic
+            // without teaching it (G12 Chemistry pdf10 beat the G8 acids table).
+            $found = array_values(array_filter($found, fn ($p) => (int) $p['page_number'] > 8
+                && preg_match('/start-up activity|take good care of this textbook/iu', mb_substr((string) ($p['content_preview'] ?? ''), 0, 300)) !== 1));
             $best = $this->rankPages($s, $found)[0] ?? null;
             if ($best !== null && $this->coversTopic($s, $best)) {
                 $pages[] = $best;
@@ -298,6 +302,13 @@ trait PhotoHelp
                 [$retryText, $picked] = $this->pickPages($retry, $other);
                 $picked = array_values(array_filter($picked, fn ($p) => $this->coversTopic($s, $p)));
                 if (!empty($picked)) {
+                    // Lead with the strongest covering page across grades, so a
+                    // definition/table page beats a passing mention elsewhere.
+                    $strongest = $this->rankPages($s, $other)[0] ?? null;
+                    if ($strongest !== null && $this->coversTopic($s, $strongest)) {
+                        $picked = array_slice(array_values(array_unique(array_merge([$strongest], $picked), SORT_REGULAR)), 0, 2);
+                    }
+
                     return [$retryText . "\n\n" . $this->pageCitation($s, $picked), $picked];
                 }
             }
