@@ -911,6 +911,41 @@ class TextbookAiController extends Controller
         $exNum   = $eMatch[1] ?? null;
         $exampleNum = $exMatch[1] ?? null;
 
+        // 1a0. Unit SUMMARY: each selected grade contributes its own unit pages.
+        // Primary-school books are Amharic-medium, so match the Amharic unit
+        // markers (ምዕራፍ አንድ ማጠቃለያ = Unit One Summary) as well as English.
+        if ($intent === 'summarize' && $unitNum) {
+            $amNums = [1=>'አንድ',2=>'ሁለት',3=>'ሦስት',4=>'አራት',5=>'አምስት',6=>'ስድስት',7=>'ሰባት',8=>'ስምንት',9=>'ዘጠኝ',10=>'አሥር'];
+            $amWord = $amNums[(int) $unitNum] ?? '';
+            $collected = [];
+            $seenPg = [];
+            $subLike = !empty($subjects) ? '%' . $subjects[0] . '%' : '%';
+            foreach ($grades as $g) {
+                $rows = [];
+                try {
+                    $stmt = $db->prepare("SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 4000) as content_preview, image_path FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number > 8 AND (content LIKE ? OR content LIKE ? OR content LIKE ? OR content LIKE ?) ORDER BY page_number ASC LIMIT 2");
+                    $stmt->execute([(int) $g, $subLike, "%ምዕራፍ {$amWord}%", "%ምዕራፍ {$unitNum}%", "%Unit {$unitNum}%", "%UNIT {$unitNum}%"]);
+                    $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+                    if (empty($rows) && (int) $unitNum === 1) {
+                        // Unit 1 starts at the book's first teaching pages.
+                        $stmt = $db->prepare("SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 4000) as content_preview, image_path FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number > 8 AND LENGTH(content) > 300 ORDER BY page_number ASC LIMIT 2");
+                        $stmt->execute([(int) $g, $subLike]);
+                        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+                    }
+                } catch (\Exception $e) {
+                    Log::warning('Unit summary per-grade search warning: ' . $e->getMessage());
+                }
+                foreach ($rows as $row) {
+                    $key = "{$row['grade']}|{$row['subject']}|{$row['page_number']}";
+                    if (!isset($seenPg[$key])) { $seenPg[$key] = true; $collected[] = $row; }
+                }
+            }
+            if (!empty($collected)) {
+                $this->exactMatched = true;
+                return $collected;
+            }
+        }
+
         // 1a. Use indexed textbook_sections for exact Exercise, Example, or Unit lookup
         if ($hasSectionsTable && ($exNum || $exampleNum || $unitNum)) {
             $itemType = $exNum ? 'exercise' : ($exampleNum ? 'example' : 'unit');
