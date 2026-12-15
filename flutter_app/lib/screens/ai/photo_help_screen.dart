@@ -28,6 +28,8 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
   final _picker = ImagePicker();
   final _attempt = TextEditingController();
   final List<Map<String, dynamic>> _steps = [];
+  final List<Map<String, dynamic>> _questions = [];
+  int _chosen = -1;
 
   int _grade = 9;
   String _subject = 'Mathematics';
@@ -62,6 +64,8 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
       _sessionId = null;
       _question = '';
       _steps.clear();
+      _questions.clear();
+      _chosen = -1;
       _attempt.clear();
     });
 
@@ -87,6 +91,18 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
         data: {'session_id': _sessionId, 'attempt': _attempt.text.trim()}, options: _slow));
   }
 
+  Future<void> _chooseQuestion(int index) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+      _chosen = index;
+      _steps.clear();
+      _attempt.clear();
+    });
+    await _send(() => _api.dio.post('/ai/textbook/photo/next',
+        data: {'session_id': _sessionId, 'question_index': index}, options: _slow));
+  }
+
   Future<void> _send(Future<Response> Function() call) async {
     final res = await _api.safeCall(call);
     if (!mounted) return;
@@ -96,7 +112,16 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
       if (res.success && data != null && data['session_id'] != null) {
         _sessionId = data['session_id'] as String;
         _question = data['question']?.toString() ?? '';
-        _steps.add(data);
+        final qs = data['questions'];
+        if (qs is List && qs.length > 1) {
+          _questions
+            ..clear()
+            ..addAll(qs.map((q) => Map<String, dynamic>.from(q as Map)));
+        }
+        // needs_choice: the photo has several questions; wait for the student to pick one.
+        if (data['needs_choice'] != true) {
+          _steps.add(data);
+        }
       } else {
         _error = res.message.isNotEmpty ? res.message : 'አልተሳካም። እንደገና ሞክር።';
       }
@@ -157,7 +182,7 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final canContinue = _sessionId != null && _steps.length < 4;
+    final canContinue = _sessionId != null && _steps.isNotEmpty && _steps.length < 4;
     return Scaffold(
       appBar: AppBar(title: const Text('ፎቶ አንስተህ ጠይቅ'), actions: [
         IconButton(
@@ -199,6 +224,26 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
               label: const Text('ከስልክ ምረጥ'),
             ),
           ]),
+          if (_questions.length > 1) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Text('ፎቶው ውስጥ ${_questions.length} ጥያቄዎች አሉ። የምትፈልገውን ምረጥ፦',
+                  style: Theme.of(context).textTheme.titleMedium),
+            ),
+            for (final q in _questions)
+              Card(
+                margin: const EdgeInsets.only(top: 8),
+                color: _chosen == q['index']
+                    ? Theme.of(context).colorScheme.primaryContainer
+                    : null,
+                child: ListTile(
+                  leading: CircleAvatar(child: Text('${(q['index'] as int) + 1}')),
+                  title: Text(q['question']?.toString() ?? '', maxLines: 3, overflow: TextOverflow.ellipsis),
+                  trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                  onTap: _loading ? null : () => _chooseQuestion(q['index'] as int),
+                ),
+              ),
+          ],
           if (_question.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 16),
