@@ -340,7 +340,9 @@ class TextbookAiController extends Controller
         $suggestedActions = $tutorActions ?? ['Explain more', 'Give 2 examples', 'Quiz me', 'Show textbook page'];
 
         // 3b. Check AI Response Cache first (0 tokens, works offline!)
-        $cacheKey = $this->buildCacheKey($question . '|topic:' . $resolvedTopic . '|intent:' . $intent . ($deepThink ? '|deep' : ''), $grades, $subjects, $language);
+        // Choice/reading questions use a versioned cache key so answers cached
+        // before the letter-verification rule are not served again.
+        $cacheKey = $this->buildCacheKey($question . '|topic:' . $resolvedTopic . '|intent:' . $intent . ($deepThink ? '|deep' : '') . ($this->looksLikeChoiceQuestion($question) ? '|choice-v2' : ''), $grades, $subjects, $language);
         // Tutor answers depend on the conversation and on the exact pages, so they are never cached.
         $useCache = $presetPages === null && !in_array($intent, ['page_explain', 'followup_part', 'simplify'], true);
         $cached = $useCache ? $this->getCachedResponse($cacheKey) : null;
@@ -1487,6 +1489,7 @@ class TextbookAiController extends Controller
             . "**✅ Correct Answer**:\n<final answer>\n"
             . "**🧮 Formula / Working**: `<working>`\n"
             . "**📝 Step-by-Step Explanation**:\n<short clear steps>\n---\n"
+            . "If a question has lettered options (A/B/C/D) or True/False choices, solve it silently first, then give the LETTER plus the EXACT option text copied word-for-word, and verify the letter truly belongs to that text (check every number, e.g. 6 to 15 is not 6 to 16) before writing the answer. If the book text prints a duplicated or missing option label, say so and give the correct option text with its intended letter by position. "
             . "Do not invent questions. Do not add questions from other exercises. "
             . "Only if there are NO numbered exercise questions at all in the text below, reply with exactly: NOT_FOUND\n\n"
             . "TEXTBOOK TEXT:{$pageText}";
@@ -2185,6 +2188,31 @@ class TextbookAiController extends Controller
         ];
     }
 
+    /**
+     * True when the student is asking the AI to answer lettered-choice,
+     * True/False, fill-in-the-blank, or textbook reading/exercise questions.
+     * Such answers need the letter-verification rule (and a versioned cache
+     * key), because a correct text with a wrong letter misleads the student.
+     */
+    private function looksLikeChoiceQuestion(string $question): bool
+    {
+        $q = mb_strtolower($question);
+        $signals = [
+            'true or false', 'true/false', "'true'", 'choose the', 'most appropriate alternative',
+            'multiple choice', 'post-reading', 'while-reading', 'pre-reading',
+            'complete the following summary', 'fill in the blank', 'fill in the blanks',
+            'እውነት', 'ሐሰት', 'ምረጥ',
+        ];
+        foreach ($signals as $s) {
+            if (str_contains($q, $s)) return true;
+        }
+        // Lettered options in the question itself, e.g. "A. ... B. ... C. ... D. ..."
+        if (preg_match('/\bA\.\s.+\bB\.\s.+\bC\.\s/s', $question)) return true;
+        // Numbered blanks to complete, e.g. "1...... 2.........."
+        if (preg_match('/\d\s*\.{3,}/', $question)) return true;
+        return false;
+    }
+
     private function buildTeachingPrompt(string $question, array $pages, array $grades, string $language, string $intent = 'new_topic', string $resolvedTopic = '', bool $deepThink = false, string $conversation = '', string $focusPhrase = ''): string
     {
         $gradeLabels = array_map(fn($g) => ((int) $g >= 13) ? ('College Level ' . ((int) $g - 12)) : "Grade {$g}", $grades);
@@ -2251,8 +2279,12 @@ class TextbookAiController extends Controller
         $conversationSection = $conversation !== '' ? "CONVERSATION SO FAR (keep continuity, never repeat yourself word for word):\n{$conversation}\n\n" : '';
         $focusSection = $focusPhrase !== '' ? "THE STUDENT DID NOT UNDERSTAND THIS PART: \"{$focusPhrase}\"\n\n" : '';
 
+        $choiceRule = $this->looksLikeChoiceQuestion($question)
+            ? "\n8. CHOICE / READING-QUESTION CHECK — FOLLOW EXACTLY: The student is asking you to answer multiple-choice, True/False, fill-in-the-blank, or textbook reading/exercise questions. First solve every item silently from the sources above. Then, for EACH item, write the answer as LETTER + the EXACT option text copied word-for-word from the question or book (never the letter alone), and before writing it verify that the letter truly belongs to that text — check every number and word (for example, \"6 to 15\" is NOT \"6 to 16\"). Quote the short passage words that prove each answer. If a blank asks what a person replies, says, or calls out, choose the EXACT word used in the passage; you may add its meaning afterwards, but do not pick the meaning instead of the word, and do not pick an earlier reply that belongs to a different moment in the passage. For True/False, check who does the action and words like continue/stop before/after — a swapped subject makes the statement False. If the book or OCR prints a duplicated or missing option label (for example two options both labelled B), say so plainly, give the correct option TEXT, and name the intended letter by its position. If an item needs arithmetic, compute it silently first; the final value must match one option exactly — if none matches, recheck your working instead of forcing a letter."
+            : '';
+
         $deepThinkBlock = $deepThink
-            ? "\n8. DEEP THINK MODE IS ON: Give a thorough, step-by-step structured explanation covering exact definitions, how concepts differ or build across ALL selected levels/modules (e.g., Level 1 vs Level 2 vs Level 3/SQL if present in the sources), concrete examples/commands from the sources, and exact citations."
+            ? "\n9. DEEP THINK MODE IS ON: Give a thorough, step-by-step structured explanation covering exact definitions, how concepts differ or build across ALL selected levels/modules (e.g., Level 1 vs Level 2 vs Level 3/SQL if present in the sources), concrete examples/commands from the sources, and exact citations."
             : '';
 
         return <<<PROMPT
@@ -2275,7 +2307,7 @@ TEACHING RULES — FOLLOW STRICTLY:
 4. {$citeRule}
 5. {$langInstruction}
 6. If page images are attached, LOOK at them carefully: describe every figure, table and diagram, and read formulas and numbers exactly from the image. The OCR text may contain mistakes, so trust the image when they differ.
-7. Talk like a kind teacher to a student: short sentences, simple words, one idea at a time.{$deepThinkBlock}
+7. Talk like a kind teacher to a student: short sentences, simple words, one idea at a time.{$choiceRule}{$deepThinkBlock}
 
 STUDENT QUESTION: {$question}
 
