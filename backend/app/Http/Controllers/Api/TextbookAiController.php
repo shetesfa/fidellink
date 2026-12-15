@@ -285,6 +285,29 @@ class TextbookAiController extends Controller
             }
         }
 
+        // English question + Amharic-medium book (e.g. Grade 6 Mathematics):
+        // FTS cannot match English words in Amharic text. Ask Gemini for
+        // Amharic textbook keywords (the concept, not the numbers), then search again.
+        if (empty($pages) && !preg_match('/[\x{1200}-\x{137F}]/u', $question)) {
+            try {
+                $kw = $this->aiRouter->ask(
+                    "Translate this Ethiopian student question into 2-4 Amharic textbook search keywords only, space separated, no explanation. Name the concept the question is about (for a calculation, name the operation, e.g. adding fractions -> \u{12A8}\u{12CDD}\u{120D}\u{134D}\u{12ED} \u{1218}\u{12F0}\u{1218}\u{122D}): {$question}",
+                    ['language' => 'am', 'skip_ollama' => true]
+                );
+                if (($kw['success'] ?? false) && !str_contains($kw['provider'] ?? '', 'EduLink Educational AI')) {
+                    $keywords = trim(preg_replace('/[^\x{1200}-\x{137F} ]/u', ' ', $kw['response'] ?? ''));
+                    if ($keywords !== '') {
+                        $pages = $this->searchTextbook($keywords, $grades, $subjects, $intent, $resolvedTopic, 'and');
+                        if (empty($pages)) {
+                            $pages = $this->searchTextbook($keywords, $grades, $subjects, $intent, $resolvedTopic, 'or');
+                        }
+                    }
+                }
+            } catch (\Exception $e) {
+                Log::warning('English keyword translation failed: ' . $e->getMessage());
+            }
+        }
+
         // Student asked for a specific numbered item (Exercise 1.2 / Example 3 / Activity 2.1)
         // but only a loose keyword search matched: do NOT show unrelated pages as if they were it.
         $topicWordCount = count(preg_split('/\s+/u', $this->extractTopic($question), -1, PREG_SPLIT_NO_EMPTY));
