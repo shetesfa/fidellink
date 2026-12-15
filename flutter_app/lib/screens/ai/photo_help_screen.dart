@@ -37,6 +37,57 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
   String _question = '';
   String? _error;
   bool _loading = false;
+  bool _allowPop = false;
+
+  // Work worth keeping: a live session with steps, or a multi-question list.
+  bool get _hasWork =>
+      _sessionId != null && (_steps.isNotEmpty || _questions.length > 1);
+
+  // Return to the question list, keeping the photo session, the list,
+  // and the chosen grade/subject. The server restarts the ladder when
+  // another question is picked (question_index resets step/said).
+  void _backToQuestionList() {
+    setState(() {
+      _steps.clear();
+      _chosen = -1;
+      _question = '';
+      _attempt.clear();
+      _error = null;
+    });
+  }
+
+  void _leave() {
+    setState(() => _allowPop = true);
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _handleBack() async {
+    if (_loading) return;
+    // In a question's ladder: Back returns to the list instead of
+    // discarding the photo, the list, and the grade selection.
+    if (_questions.length > 1 && _chosen >= 0) {
+      _backToQuestionList();
+      return;
+    }
+    // Nothing to lose yet (e.g. still at the question list): just leave.
+    if (_steps.isEmpty) {
+      _leave();
+      return;
+    }
+    // Single-question ladder: leaving loses the steps, so ask first.
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ወደኋላ ልትሄድ ነው?'),
+        content: const Text('ብትሄድ የዚህ ጥያቄ ደረጃዎች ይጠፋሉ። ፎቶውን እንደገና መላክ ይኖርብሃል።'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('ቆይ')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('ሂድ')),
+        ],
+      ),
+    );
+    if (leave == true && mounted) _leave();
+  }
 
   @override
   void dispose() {
@@ -183,7 +234,12 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
   @override
   Widget build(BuildContext context) {
     final canContinue = _sessionId != null && _steps.isNotEmpty && _steps.length < 4;
-    return Scaffold(
+    return PopScope(
+      canPop: !_hasWork || _allowPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: Scaffold(
       appBar: AppBar(title: const Text('ፎቶ አንስተህ ጠይቅ'), actions: [
         IconButton(
           icon: const Icon(Icons.park),
@@ -257,6 +313,16 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
             ),
           if (_loading)
             const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+          // Back to the question list without losing the photo session.
+          if (_questions.length > 1 && _chosen >= 0 && !_loading)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: OutlinedButton.icon(
+                onPressed: _backToQuestionList,
+                icon: const Icon(Icons.list),
+                label: const Text('ሌላ ጥያቄ ምረጥ'),
+              ),
+            ),
           // Root check needs a chosen question; hide it while the student is still picking one.
           if (_sessionId != null && _steps.isNotEmpty && !_loading)
             Padding(
@@ -284,6 +350,7 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
             FilledButton(onPressed: _next, child: Text(_nextLabels[_steps.length - 1])),
           ],
         ],
+      ),
       ),
     );
   }
