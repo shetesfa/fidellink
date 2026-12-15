@@ -301,6 +301,14 @@ class TextbookAiController extends Controller
                         if (empty($pages)) {
                             $pages = $this->searchTextbook($keywords, $grades, $subjects, $intent, $resolvedTopic, 'or');
                         }
+                        // Amharic plurals (ቀለሞች) may miss the book's singular (ቀለም):
+                        // fall back to searching each keyword word on its own.
+                        if (empty($pages)) {
+                            foreach (preg_split('/\s+/u', $keywords, -1, PREG_SPLIT_NO_EMPTY) as $word) {
+                                $pages = $this->searchTextbook($word, $grades, $subjects, $intent, $resolvedTopic, 'or');
+                                if (!empty($pages)) break;
+                            }
+                        }
                     }
                 }
             } catch (\Exception $e) {
