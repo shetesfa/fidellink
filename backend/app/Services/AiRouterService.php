@@ -154,7 +154,7 @@ class AiRouterService
             $useImages = !empty($images) && !str_starts_with($candidateModel, 'gemma-');
             $payload = [
                 'contents' => $useImages ? $contentsWithImages : $contents,
-                'generationConfig' => ['temperature' => 0.4, 'maxOutputTokens' => 4096],
+                'generationConfig' => ['temperature' => 0.4, 'maxOutputTokens' => 8192],
             ];
             if (!str_starts_with($candidateModel, 'gemma-')) {
                 $payload['system_instruction'] = ['parts' => [['text' => $system]]];
@@ -175,7 +175,17 @@ class AiRouterService
 
                 if ($response->successful()) {
                     $data = $response->json();
-                    $text = $data['candidates'][0]['content']['parts'][0]['text'] ?? null;
+                    $text = '';
+                    foreach ((array) ($data['candidates'][0]['content']['parts'] ?? []) as $part) {
+                        $text .= (string) ($part['text'] ?? '');
+                    }
+                    // The model stopped at the token cap mid-sentence: ask it to finish, once.
+                    if ($text !== '' && ($data['candidates'][0]['finishReason'] ?? '') === 'MAX_TOKENS') {
+                        $more = $this->geminiContinue($key, $candidateModel, $payload, $text);
+                        if ($more !== null && $more !== '') {
+                            $text .= $more;
+                        }
+                    }
                     if (!empty($text)) {
                         return $text;
                     }
@@ -193,6 +203,33 @@ class AiRouterService
         return null;
     }
 
+
+    /** One continuation call when Gemini stopped at the output-token cap. */
+    private function geminiContinue(string $key, string $model, array $payload, string $soFar): ?string
+    {
+        $payload['contents'][] = ['role' => 'model', 'parts' => [['text' => $soFar]]];
+        $payload['contents'][] = ['role' => 'user', 'parts' => [['text' => 'Continue exactly where you stopped. Do not repeat anything. Finish the answer completely.']]];
+        try {
+            $response = Http::withHeaders([
+                'X-goog-api-key' => $key,
+                'Content-Type' => 'application/json',
+            ])->timeout(28)->post(
+                "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent",
+                $payload
+            );
+            if ($response->successful()) {
+                $text = '';
+                foreach ((array) ($response->json()['candidates'][0]['content']['parts'] ?? []) as $part) {
+                    $text .= (string) ($part['text'] ?? '');
+                }
+                return $text !== '' ? $text : null;
+            }
+        } catch (\Exception $e) {
+            Log::warning("Gemini continue ({$model}) exception: " . $e->getMessage());
+        }
+        return null;
+    }
+
     private function callGroq(array $messages, string $system, ?string $model): ?string
     {
         $key = config('services.groq.api_key');
@@ -204,7 +241,7 @@ class AiRouterService
                 'model' => $model,
                 'messages' => array_merge([['role' => 'system', 'content' => $system]], $messages),
                 'temperature' => 0.7,
-                'max_tokens' => 1024,
+                'max_tokens' => 2048,
             ]
         );
 
@@ -252,7 +289,7 @@ class AiRouterService
                 'model' => $model,
                 'messages' => array_merge([['role' => 'system', 'content' => $system]], $messages),
                 'temperature' => 0.7,
-                'max_tokens' => 1024,
+                'max_tokens' => 2048,
             ]
         );
 

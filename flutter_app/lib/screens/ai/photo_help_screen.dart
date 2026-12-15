@@ -257,7 +257,8 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
             ),
           if (_loading)
             const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-          if (_sessionId != null && !_loading)
+          // Root check needs a chosen question; hide it while the student is still picking one.
+          if (_sessionId != null && _steps.isNotEmpty && !_loading)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: OutlinedButton.icon(
