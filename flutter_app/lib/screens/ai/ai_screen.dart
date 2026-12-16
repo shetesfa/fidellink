@@ -114,7 +114,7 @@ class _AiScreenState extends State<AiScreen> {
     if (grades.isEmpty) {
       gradeLabel = 'No Grade';
     } else if (_isCollegeSelected) {
-      gradeLabel = grades.length == 4
+      gradeLabel = grades.length == 5
           ? 'College L1–L5'
           : grades.map((g) => 'L${g - 12}').join(',');
     } else if (grades.length > 3) {
@@ -323,6 +323,7 @@ class _AiScreenState extends State<AiScreen> {
       'language': _language,
       'provider': 'auto',
       'context': contextList,
+      'deep_think': _deepThink,
     }));
     return res.data ?? {'response': 'Could not reach AI service.'};
   }

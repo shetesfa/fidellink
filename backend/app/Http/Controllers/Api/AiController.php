@@ -20,9 +20,26 @@ class AiController extends Controller
     public function ask(AskAiRequest $request)
     {
         $user = $request->user();
+        $rawContext = $request->input('context', []);
+        $context = [];
+        if (is_array($rawContext)) {
+            foreach (array_slice($rawContext, -8) as $msg) {
+                if (!is_array($msg)) continue;
+                $role = ($msg['role'] ?? '') === 'assistant' ? 'assistant' : 'user';
+                $content = trim((string) ($msg['content'] ?? ''));
+                if ($content === '') continue;
+                $context[] = [
+                    'role' => $role,
+                    'content' => mb_substr($content, 0, 2000),
+                ];
+            }
+        }
+
         $result = $this->router->ask($request->prompt, [
-            'language' => $request->language ?? $user?->settings?->language ?? 'en',
-            'user_id'  => $user?->id,
+            'language'   => $request->language ?? $user?->settings?->language ?? 'en',
+            'user_id'    => $user?->id,
+            'context'    => $context,
+            'deep_think' => (bool) $request->input('deep_think', false),
         ]);
 
         return response()->json($result);

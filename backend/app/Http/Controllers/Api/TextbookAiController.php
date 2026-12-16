@@ -77,6 +77,14 @@ class TextbookAiController extends Controller
             $language = 'am';
         }
 
+        // If the previous AI reply offered "Would you like a general explanation?" and the
+        // student confirmed ("yes", "ok", "general explanation", "አዎ", "እሺ"), answer the
+        // earlier question using General AI instead of looping back into an empty book search.
+        $generalReply = $this->maybeHandleGeneralExplanationFollowup($question, is_array($history) ? $history : [], $grades, $language, $deepThink);
+        if ($generalReply !== null) {
+            return $generalReply;
+        }
+
         // UI grade/subject selection wins. If the question names a
         // DIFFERENT grade (or a different subject than the selected chip),
         // tell the student to select the correct grade/subject first
@@ -105,16 +113,22 @@ class TextbookAiController extends Controller
         if (!empty($subjects[0])) {
             $selectedSubject = strtolower($subjects[0]);
             $subjectAliases = [
-                'mathematics' => ['mathematics', 'maths'],
-                'biology' => ['biology'],
-                'chemistry' => ['chemistry'],
-                'physics' => ['physics'],
-                'english' => ['english'],
-                'history' => ['history'],
-                'geography' => ['geography'],
-                'economics' => ['economics'],
-                'general science' => ['general science'],
-                'social studies' => ['social studies'],
+                'mathematics' => ['mathematics', 'maths', 'ሂሳብ'],
+                'biology' => ['biology', 'ባዮሎጂ'],
+                'chemistry' => ['chemistry', 'ኬሚስትሪ'],
+                'physics' => ['physics', 'ፊዚክስ'],
+                'english' => ['english', 'እንግሊዝኛ'],
+                'amharic' => ['amharic', 'አማርኛ'],
+                'history' => ['history', 'ታሪክ'],
+                'geography' => ['geography', 'ጂኦግራፊ'],
+                'economics' => ['economics', 'ኢኮኖሚክስ'],
+                'citizenship' => ['citizenship', 'civics', 'ዜግነት'],
+                'information technology' => ['information technology', 'ict'],
+                'agriculture' => ['agriculture', 'ግብርና'],
+                'arts' => ['arts'],
+                'physical education' => ['physical education'],
+                'general science' => ['general science', 'አጠቃላይ ሳይንስ'],
+                'social studies' => ['social studies', 'ማህበራዊ'],
             ];
             $lowerQ = mb_strtolower($question);
             foreach ($subjectAliases as $key => $aliases) {
@@ -367,10 +381,15 @@ class TextbookAiController extends Controller
         $prompt = $this->buildTeachingPrompt($question, $pages, $grades, $language, $intent, $resolvedTopic, $deepThink, $conversation, $focusPhrase);
 
         // 5. Try Free Cloud AI Router FIRST (Gemini, Groq, Cohere, Mistral, HuggingFace)
-        $routerOpts = ['language' => $language, 'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN)];
+        $routerOpts = [
+            'language' => $language,
+            'deep_think' => $deepThink,
+            'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN),
+        ];
         // Let the AI SEE the real book page(s): diagrams, tables and formulas that OCR text loses.
         $wantsVision = $presetPages !== null || $deepThink || in_array($intent, ['page_explain', 'followup_part', 'simplify'], true);
-        $images = $wantsVision ? $this->collectPageImages($pages, 2) : [];
+        $maxVisionImages = ($deepThink && count($grades) > 1) ? 4 : 2;
+        $images = $wantsVision ? $this->collectPageImages($pages, $maxVisionImages) : [];
         $routerResponse = $this->aiRouter->ask($prompt, $routerOpts + ['images' => $images]);
         if (!($routerResponse['success'] ?? false)) {
             // One retry with a smaller prompt (top 3 pages, shorter text). Big prompts are the
@@ -1281,9 +1300,10 @@ class TextbookAiController extends Controller
     {
         $isAmharic = ($language === 'am' || preg_match('/[\x{1200}-\x{137F}]/u', $question));
 
-        // 1. Grade: UI selection only (Tesfa's decision). A grade named in
-        //    the question text does NOT override the selected grade chip.
-        $gradeNum = (int) ($grades[0] ?? 9);
+        // 1. Grades: respect ALL selected grades (not just $grades[0]).
+        $selectedGrades = array_values(array_unique(array_map('intval', $grades)));
+        if (empty($selectedGrades)) $selectedGrades = [9];
+        $gradeNum = $selectedGrades[0];
 
         // 2. Exercise number (e.g. 3.2); unit derives from it when absent.
         if (!preg_match('/(?i)exercise\s*([\d]+\.[\d]+|[\d]+)/', $question, $exMatch)) {
@@ -1293,7 +1313,7 @@ class TextbookAiController extends Controller
         preg_match('/(?i)unit\s*(\d+)/', $question, $uMatch);
         $unitNum = isset($uMatch[1]) ? (int) $uMatch[1] : (int) explode('.', $exSubNum)[0];
 
-        // 3. Subject detection (question text first, then UI selection).
+        // 3. Subject detection (UI chip first, then question text; null means search all subjects).
         $subjectKey = null;
         $subjectMap = [
             'mathematics' => ['mathematics', 'maths', 'math', 'ሂሳብ'],
@@ -1301,19 +1321,19 @@ class TextbookAiController extends Controller
             'chemistry'   => ['chemistry', 'chem', 'ኬሚስትሪ'],
             'physics'     => ['physics', 'ፊዚክስ'],
             'english'     => ['english', 'እንግሊዝኛ'],
+            'amharic'     => ['amharic', 'አማርኛ'],
             'history'     => ['history', 'ታሪክ'],
             'geography'   => ['geography', 'ጂኦግራፊ'],
-            'civics'      => ['civics', 'citizenship', 'ዜግነት'],
+            'citizenship' => ['civics', 'citizenship', 'ዜግነት'],
             'economics'   => ['economics', 'ኢኮኖሚክስ'],
+            'agriculture' => ['agriculture', 'ግብርና'],
             'information technology' => ['information technology', 'ict'],
             'general science' => ['general science', 'አጠቃላይ ሳይንስ'],
-            'social studies' => ['social studies', 'ማህበራዊ'], 
+            'social studies' => ['social studies', 'ማህበራዊ'],
         ];
         if (!empty($subjects[0])) {
-            // UI subject chip selected: it wins.
             $subjectKey = strtolower($subjects[0]);
         } else {
-            // "All" subjects: detect from the question text.
             $lowerQ = mb_strtolower($question);
             foreach ($subjectMap as $key => $aliases) {
                 foreach ($aliases as $alias) {
@@ -1324,29 +1344,60 @@ class TextbookAiController extends Controller
                 }
             }
         }
-        $subjectKey = $subjectKey ?? 'mathematics';
-        $subjectName = ucwords(str_replace('_', ' ', $subjectKey));
-        if ($subjectKey === 'civics') $subjectName = 'Citizenship';
+        $subjectName = $subjectKey ? ucwords(str_replace('_', ' ', $subjectKey)) : '';
 
-        // 4. Locate the exercise in the textbook sections index.
+        // 4. Locate the exercise across ALL selected grades in textbook_sections.
         $db = $this->openDb();
         if (!$db) return null;
         $targetPageNum = null;
         $targetEndPageNum = null;
         try {
-            $secStmt = $db->prepare("
-                SELECT page_number, end_page_number, subject
-                FROM textbook_sections
-                WHERE grade = ? AND subject LIKE ? AND item_type = 'exercise'
-                  AND item_number = ?
-                ORDER BY page_number ASC LIMIT 1
-            ");
-            $secStmt->execute([$gradeNum, "%{$subjectKey}%", $exSubNum]);
-            $secFound = $secStmt->fetch(\PDO::FETCH_ASSOC);
+            $gradePh = implode(',', array_fill(0, count($selectedGrades), '?'));
+            if ($subjectKey !== null) {
+                $secStmt = $db->prepare("
+                    SELECT grade, page_number, end_page_number, subject
+                    FROM textbook_sections
+                    WHERE grade IN ({$gradePh}) AND subject LIKE ? AND item_type = 'exercise'
+                      AND item_number = ?
+                    ORDER BY grade ASC, page_number ASC LIMIT 1
+                ");
+                $secStmt->execute([...$selectedGrades, "%{$subjectKey}%", $exSubNum]);
+                $secFound = $secStmt->fetch(\PDO::FETCH_ASSOC);
+            } else {
+                // No subject specified: check if multiple subjects share this exercise number.
+                $secStmt = $db->prepare("
+                    SELECT grade, page_number, end_page_number, subject
+                    FROM textbook_sections
+                    WHERE grade IN ({$gradePh}) AND item_type = 'exercise'
+                      AND item_number = ?
+                    GROUP BY grade, subject
+                    ORDER BY grade ASC, page_number ASC LIMIT 5
+                ");
+                $secStmt->execute([...$selectedGrades, $exSubNum]);
+                $matches = $secStmt->fetchAll(\PDO::FETCH_ASSOC);
+                if (count($matches) > 1) {
+                    $options = array_map(fn($m) => "Grade {$m['grade']} {$m['subject']}", $matches);
+                    $listStr = implode(', ', $options);
+                    $msg = $isAmharic
+                        ? "**Exercise {$exSubNum}** በብዙ መጽሐፎች ውስጥ ተገኝቷል ({$listStr})። እባክህ ከላይ የትምህርት ዓይነቱን ምረጥ ወይም በጥያቄህ ውስጥ ጥቀስ።"
+                        : "**Exercise {$exSubNum}** appears in multiple books ({$listStr}). Please pick a subject at the top or name it in your question so I open the right book.";
+                    return response()->json([
+                        'success' => true,
+                        'response' => $msg,
+                        'provider' => 'ፊደልሊንክ AI',
+                        'pages' => [],
+                        'grades' => $selectedGrades,
+                        'suggested_actions' => ['Explain more', 'Give example', 'Quiz me'],
+                    ]);
+                }
+                $secFound = $matches[0] ?? null;
+            }
             if ($secFound) {
+                $gradeNum = (int) $secFound['grade'];
                 $targetPageNum = (int) $secFound['page_number'];
                 $targetEndPageNum = (int) ($secFound['end_page_number'] ?? ($targetPageNum + 1));
-                $subjectName = $secFound['subject'];
+                $subjectName = (string) $secFound['subject'];
+                $subjectKey = strtolower($subjectName);
             }
         } catch (\Exception $e) {
             Log::warning('Exercise section lookup warning: ' . $e->getMessage());
@@ -1355,26 +1406,18 @@ class TextbookAiController extends Controller
             return null; // unknown exercise -> general textbook search
         }
 
-        // 5. Page refs for the exercise pages (images exist for Grades 1-10;
-        //    Grade 11-12 images are not uploaded yet).
+        // 5. Page refs for the exercise pages (Grades 1-12 images are all hosted in repo).
         $pagesRef = [];
         try {
             $stmt = $db->prepare("
                 SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 300) as content_preview, image_path
                 FROM textbook_pages
-                WHERE grade = ? AND subject LIKE ? AND page_number IN (?, ?)
+                WHERE grade = ? AND subject = ? AND page_number IN (?, ?)
                 ORDER BY page_number ASC
             ");
-            $stmt->execute([$gradeNum, "%{$subjectKey}%", $targetPageNum, $targetEndPageNum]);
+            $stmt->execute([$gradeNum, $subjectName, $targetPageNum, $targetEndPageNum]);
             $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
             $pagesRef = $this->formatPageRefs($rows);
-            foreach ($pagesRef as &$p) {
-                if ($gradeNum > 10) {
-                    $p['has_image'] = false;
-                    $p['image_url'] = null;
-                }
-            }
-            unset($p);
         } catch (\Exception $e) {
             Log::warning('Exercise page lookup error: ' . $e->getMessage());
         }
@@ -1601,8 +1644,11 @@ class TextbookAiController extends Controller
         try {
             // Same model candidates as AiRouterService::callGemini — the
             // configured model name alone may not resolve.
-            $primary = config('services.gemini.model', 'gemini-3.8-flash');
-            $candidates = array_values(array_unique(['gemini-flash-latest', 'gemini-flash-lite-latest', $primary]));
+            $primary = config('services.gemini.model', 'gemini-2.5-flash');
+            $candidates = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
+            if ($primary && !str_starts_with($primary, 'gemini-1.5') && !in_array($primary, $candidates, true)) {
+                $candidates[] = $primary;
+            }
             $response = null;
             foreach ($candidates as $model) {
                 $response = Http::withHeaders([
@@ -1830,9 +1876,11 @@ class TextbookAiController extends Controller
     {
         $db = $this->openDb();
         if (!$db) return '';
-        $g = (int) ($grades[0] ?? 0);
-        $stmt = $db->prepare("SELECT DISTINCT subject FROM textbook_pages WHERE grade = ?");
-        $stmt->execute([$g]);
+        $gList = array_values(array_unique(array_map('intval', $grades)));
+        if (empty($gList)) return '';
+        $ph = implode(',', array_fill(0, count($gList), '?'));
+        $stmt = $db->prepare("SELECT DISTINCT subject FROM textbook_pages WHERE grade IN ({$ph})");
+        $stmt->execute($gList);
         $subjects = array_map(fn($r) => (string) $r['subject'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
         usort($subjects, fn($a, $b) => mb_strlen($b) <=> mb_strlen($a)); // longest name first
         $low = mb_strtolower($question);
@@ -1925,26 +1973,32 @@ class TextbookAiController extends Controller
         $result = ['pages' => [], 'maxPrinted' => null];
         $db = $this->openDb();
         if (!$db) return $result;
-        $grade = (int) ($grades[0] ?? 0);
+        $gList = array_values(array_unique(array_map('intval', $grades)));
+        if (empty($gList)) return $result;
 
         $stmt = $db->prepare(
             "SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 4000) AS content_preview, image_path
              FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number = ?
              ORDER BY (subject = ?) DESC LIMIT 1"
         );
-        for ($pr = $startPrinted; $pr <= $endPrinted; $pr++) {
-            $pdf = $this->pdfPageFromPrinted($grade, $subject, $pr);
-            $stmt->execute([$grade, "%{$subject}%", $pdf, $subject]);
-            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
-            if ($row) $result['pages'][] = $row;
-        }
-
         $mx = $db->prepare("SELECT MAX(page_number) AS m FROM textbook_pages WHERE grade = ? AND subject LIKE ?");
-        $mx->execute([$grade, "%{$subject}%"]);
-        $m = $mx->fetch(\PDO::FETCH_ASSOC);
-        if ($m && $m['m'] !== null) {
-            $off = $this->loadOffsetMap()[$grade . '|' . mb_strtolower($subject)] ?? 0;
-            $result['maxPrinted'] = max(1, (int) $m['m'] - $off);
+
+        foreach ($gList as $grade) {
+            for ($pr = $startPrinted; $pr <= $endPrinted; $pr++) {
+                $pdf = $this->pdfPageFromPrinted($grade, $subject, $pr);
+                $stmt->execute([$grade, "%{$subject}%", $pdf, $subject]);
+                $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+                if ($row) $result['pages'][] = $row;
+            }
+            if ($result['maxPrinted'] === null) {
+                $mx->execute([$grade, "%{$subject}%"]);
+                $m = $mx->fetch(\PDO::FETCH_ASSOC);
+                if ($m && $m['m'] !== null) {
+                    $off = $this->loadOffsetMap()[$grade . '|' . mb_strtolower($subject)] ?? 0;
+                    $result['maxPrinted'] = max(1, (int) $m['m'] - $off);
+                }
+            }
+            if (!empty($result['pages'])) break;
         }
         return $result;
     }
@@ -2220,8 +2274,8 @@ class TextbookAiController extends Controller
         $contextParts = [];
 
         foreach ($pages as $i => $page) {
-            // Top 3 pages keep full text; later pages are trimmed to keep the prompt fast.
-            $limit = $i < 3 ? 4000 : 1500;
+            // Top pages keep full text; Deep Think / multi-grade keeps extra context per grade.
+            $limit = $deepThink ? ($i < 6 ? 3500 : 2000) : ($i < 3 ? 4000 : 1500);
             $page['content_preview'] = mb_substr((string) ($page['content_preview'] ?? ''), 0, $limit);
             $pgGrade = (int) $page['grade'];
             $pgLabel = $pgGrade >= 13 ? ('College Level ' . ($pgGrade - 12)) : "Grade {$pgGrade}";
@@ -2559,16 +2613,80 @@ PROMPT;
         return $out;
     }
 
+    private function maybeHandleGeneralExplanationFollowup(string $question, array $history, array $grades, string $language, bool $deepThink): ?JsonResponse
+    {
+        if (empty($history)) return null;
+        $q = mb_strtolower(trim($question));
+        $isConfirm = (bool) preg_match(
+            '/^(?:yes|yeah|yep|yup|ok|okay|sure|please|go ahead|yes please|yes,?\s*general explanation|general|general explanation|give me a general explanation|አዎ|እሺ|አዎ እባክህ|አዎ[፣,]?\s*አጠቃላይ ማብራሪያ|አጠቃላይ ማብራሪያ)[.!?,፣\s]*$/iu',
+            $q
+        );
+        if (!$isConfirm) return null;
+
+        // Check if the most recent assistant message offered a general explanation.
+        $lastAssistant = '';
+        $prevUserQuestion = '';
+        for ($i = count($history) - 1; $i >= 0; $i--) {
+            $m = $history[$i] ?? [];
+            $role = $m['role'] ?? '';
+            $content = trim((string) ($m['content'] ?? ''));
+            if ($content === '') continue;
+            if ($lastAssistant === '' && $role === 'assistant') {
+                $lastAssistant = $content;
+                continue;
+            }
+            if ($lastAssistant !== '' && $role === 'user' && strcasecmp($content, trim($question)) !== 0) {
+                $prevUserQuestion = $content;
+                break;
+            }
+        }
+
+        if ($prevUserQuestion === '' || !preg_match('/would you like a general explanation|አጠቃላይ ማብራሪያ/iu', $lastAssistant)) {
+            return null;
+        }
+
+        $gradeLabels = array_map(fn($g) => ((int) $g >= 13) ? ('College Level ' . ((int) $g - 12)) : "Grade {$g}", $grades);
+        $gradeStr = implode(', ', $gradeLabels);
+        $prompt = "The student ({$gradeStr} in Ethiopia) asked: \"{$prevUserQuestion}\".\n"
+            . "This topic was not found in their selected textbook, and they asked for a clear general explanation.\n"
+            . "Start with a short one-line note that this is a general explanation (outside the selected textbook), then teach it clearly step-by-step with a concrete example.";
+
+        $res = $this->aiRouter->ask($prompt, [
+            'language' => $language,
+            'deep_think' => $deepThink,
+            'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN),
+        ]);
+
+        if (!($res['success'] ?? false) || trim((string) ($res['response'] ?? '')) === '') {
+            return null;
+        }
+
+        return response()->json([
+            'success'           => true,
+            'response'          => $res['response'],
+            'provider'          => ($res['provider'] ?? 'ፊደልሊንክ AI') . ' (General)',
+            'pages'             => [],
+            'grades'            => $grades,
+            'intent'            => 'general_explanation',
+            'suggested_actions' => ['Explain simpler', 'Give example', 'Quiz me'],
+        ]);
+    }
+
     private function fallbackResponse(string $question, array $grades, string $language): JsonResponse
     {
         $gradeStr = implode(', ', $grades);
+        $msg = $language === 'am'
+            ? "በተመረጠው የ{$gradeStr}ኛ ክፍል መጽሐፍ ውስጥ በቂ መረጃ አላገኘሁም። አጠቃላይ ማብራሪያ ትፈልጋለህ?"
+            : "I could not find enough information in your selected Grade {$gradeStr} textbook. Would you like a general explanation?";
         return response()->json([
             'success'           => true,
-            'response'          => "I could not find enough information in your selected Grade {$gradeStr} textbook. Would you like a general explanation?",
+            'response'          => $msg,
             'provider'          => 'ፊደልሊንክ AI',
             'pages'             => [],
             'grades'            => $grades,
-            'suggested_actions' => ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'],
+            'suggested_actions' => $language === 'am'
+                ? ['አዎ፣ አጠቃላይ ማብራሪያ', 'Explain more', 'Quiz me']
+                : ['Yes, general explanation', 'Explain more', 'Quiz me'],
         ]);
     }
 
@@ -2609,7 +2727,7 @@ PROMPT;
             'response'          => $this->injectSourceTags($intent, $msg, count($pages)),
             'provider'          => 'ፊደልሊንክ AI (Textbook text)',
             'pages'             => $this->formatPageRefs($pages, $question, $resolvedTopic, '', $intent === 'page_explain'),
-            'grades'            => [(int) $first['grade']],
+            'grades'            => array_values(array_unique(array_map(fn($p) => (int) $p['grade'], $pages))),
             'intent'            => $intent,
             'suggested_actions' => ['Explain more', 'Give example', 'Quiz me', 'Show textbook page'],
         ]);

@@ -18,6 +18,7 @@ class AskAiRequest extends FormRequest
             'language' => ['nullable', 'string'],
             'provider' => ['nullable', 'string'],
             'context' => ['nullable', 'array'],
+            'deep_think' => ['nullable', 'boolean'],
         ];
     }
 }

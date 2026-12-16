@@ -30,6 +30,7 @@ class AiRouterService
         $context = $options['context'] ?? [];
         $language = $options['language'] ?? 'en';
         $userId = $options['user_id'] ?? null;
+        $deepThink = (bool) ($options['deep_think'] ?? false);
         // Optional page images [['mime' => 'image/jpeg', 'data' => base64], ...]. Only vision-capable
         // providers (Gemini) use them; text-only providers just ignore them.
         $images = $options['images'] ?? [];
@@ -87,7 +88,7 @@ class AiRouterService
 
             try {
                 $handler = $this->handlers[$key];
-                $response = $this->$handler($messages, $systemPrompt, $provider->model_name, $images, $options['first_timeout'] ?? null);
+                $response = $this->$handler($messages, $systemPrompt, $provider->model_name, $images, $options['first_timeout'] ?? null, $deepThink);
 
                 if ($response) {
                     $this->trackUsage($key, $userId);
@@ -112,16 +113,20 @@ class AiRouterService
         ];
     }
 
-    private function callGemini(array $messages, string $system, ?string $model, array $images = [], ?int $firstTimeout = null): ?string
+    private function callGemini(array $messages, string $system, ?string $model, array $images = [], ?int $firstTimeout = null, bool $deepThink = false): ?string
     {
         $key = config('services.gemini.api_key');
-        $primary = $model ?: config('services.gemini.model', 'gemini-flash-lite-latest');
-        // Best quality first, then the lighter/faster model. Retired 1.5 models (still the default in
-        // the old seeder) would only waste a request, so they are skipped.
-        $candidates = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+        $primary = $model ?: config('services.gemini.model', 'gemini-2.5-flash');
+        $deepModel = config('services.gemini.deep_model', 'gemini-2.5-pro');
+        // Deep Think prefers a reasoning model first, then falls back cleanly to Flash models.
+        // Retired 1.5 models (from older seeders) are always skipped.
+        $candidates = $deepThink
+            ? [$deepModel, 'gemini-2.5-flash', 'gemini-flash-latest', 'gemini-flash-lite-latest']
+            : ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
         if ($primary && !str_starts_with($primary, 'gemini-1.5') && !in_array($primary, $candidates, true)) {
             $candidates[] = $primary;
         }
+        $candidates = array_values(array_unique(array_filter($candidates)));
 
         $contents = [];
         foreach ($messages as $msg) {
@@ -152,9 +157,17 @@ class AiRouterService
             if ($index < count($candidates) - 1 && Cache::has("gemini_quota:{$candidateModel}")) continue;
 
             $useImages = !empty($images) && !str_starts_with($candidateModel, 'gemma-');
+            $genConfig = [
+                'temperature' => $deepThink ? 0.2 : 0.4,
+                'maxOutputTokens' => 8192,
+            ];
+            // Enable native Gemini thinking budget on 2.5 reasoning models when Deep Think is on.
+            if ($deepThink && str_contains($candidateModel, '2.5') && !str_contains($candidateModel, 'lite')) {
+                $genConfig['thinkingConfig'] = ['thinkingBudget' => 4096];
+            }
             $payload = [
                 'contents' => $useImages ? $contentsWithImages : $contents,
-                'generationConfig' => ['temperature' => 0.4, 'maxOutputTokens' => 8192],
+                'generationConfig' => $genConfig,
             ];
             if (!str_starts_with($candidateModel, 'gemma-')) {
                 $payload['system_instruction'] = ['parts' => [['text' => $system]]];
@@ -162,21 +175,38 @@ class AiRouterService
                 $payload['contents'][0]['parts'][0]['text'] = $system . "\n\n" . $payload['contents'][0]['parts'][0]['text'];
             }
 
+            $timeout = $index === 0 && $firstTimeout
+                ? $firstTimeout
+                : ($deepThink ? (!empty($images) ? 55 : 45) : (!empty($images) ? 40 : 28));
+
             try {
-                // 12s was too short for long textbook prompts. 28s, and a timeout on
+                // 12s was too short for long textbook prompts. A timeout on
                 // one model no longer stops the next model from being tried.
                 $response = Http::withHeaders([
                     'X-goog-api-key' => $key,
                     'Content-Type' => 'application/json',
-                ])->timeout($index === 0 && $firstTimeout ? $firstTimeout : (!empty($images) ? 40 : 28))->post(
+                ])->timeout($timeout)->post(
                     "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent",
                     $payload
                 );
+
+                // If a model rejects thinkingConfig with 400, retry once without thinkingConfig.
+                if ($response->status() === 400 && isset($payload['generationConfig']['thinkingConfig'])) {
+                    unset($payload['generationConfig']['thinkingConfig']);
+                    $response = Http::withHeaders([
+                        'X-goog-api-key' => $key,
+                        'Content-Type' => 'application/json',
+                    ])->timeout($timeout)->post(
+                        "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent",
+                        $payload
+                    );
+                }
 
                 if ($response->successful()) {
                     $data = $response->json();
                     $text = '';
                     foreach ((array) ($data['candidates'][0]['content']['parts'] ?? []) as $part) {
+                        if (!empty($part['thought'])) continue; // never leak internal reasoning blocks
                         $text .= (string) ($part['text'] ?? '');
                     }
                     // The model stopped at the token cap mid-sentence: ask it to finish, once.
@@ -220,6 +250,7 @@ class AiRouterService
             if ($response->successful()) {
                 $text = '';
                 foreach ((array) ($response->json()['candidates'][0]['content']['parts'] ?? []) as $part) {
+                    if (!empty($part['thought'])) continue;
                     $text .= (string) ($part['text'] ?? '');
                 }
                 return $text !== '' ? $text : null;

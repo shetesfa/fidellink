@@ -87,7 +87,7 @@ class ApiConfig {
         return '${Uri.base.scheme}://$host:8000/api';
       }
       // Hosted web app (GitHub Pages) with no .env: production backend.
-      return 'https://fidellink-api.onrender.com/api';
+      return 'https://tesfa.alwaysdata.net/fidellink/api';
     }
     // Android emulator fallback
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
