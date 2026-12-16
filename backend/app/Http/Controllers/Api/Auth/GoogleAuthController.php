@@ -96,7 +96,7 @@ class GoogleAuthController extends Controller
         ], now()->addMinutes(2));
 
         $jsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP;
-        $frontendUrl = rtrim((string) env('FRONTEND_URL', 'https://shetesfa.github.io/fidellink'), '/');
+        $frontendUrl = rtrim((string) config('services.frontend.url'), '/');
         $redirectUrlJson = json_encode($frontendUrl . '/?code=' . urlencode($code), $jsonFlags);
 
         return response("

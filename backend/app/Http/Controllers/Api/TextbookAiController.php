@@ -41,8 +41,8 @@ class TextbookAiController extends Controller
     {
         $this->aiRouter     = $aiRouter;
         $this->dbPath       = base_path('../textbook_ai/data/textbooks.db');
-        $this->ollamaUrl    = env('OLLAMA_URL', 'http://localhost:11434');
-        $this->ollamaModel  = env('OLLAMA_MODEL', 'qwen2.5:0.5b');
+        $this->ollamaUrl    = config('services.ollama.url', 'http://localhost:11434');
+        $this->ollamaModel  = config('services.ollama.model', 'qwen2.5:0.5b');
         $this->imagesBasePath = base_path('../textbook_ai/data/page_images');
     }
 
@@ -62,7 +62,9 @@ class TextbookAiController extends Controller
             'subjects.*' => 'nullable|string|max:100',
             'language'   => 'nullable|string|in:en,am,om,ti',
             'deep_think' => 'nullable|boolean',
-            'history'    => 'nullable|array',
+            'history'    => 'nullable|array|max:30',
+            'history.*.content' => 'nullable|string|max:8000',
+            'history.*.role'    => 'nullable|string|max:20',
         ]);
 
         $question  = trim($request->input('question'));
@@ -384,7 +386,7 @@ class TextbookAiController extends Controller
         $routerOpts = [
             'language' => $language,
             'deep_think' => $deepThink,
-            'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN),
+            'skip_ollama' => !(bool) config('services.ollama.enabled'),
         ];
         // Let the AI SEE the real book page(s): diagrams, tables and formulas that OCR text loses.
         $wantsVision = $presetPages !== null || $deepThink || in_array($intent, ['page_explain', 'followup_part', 'simplify'], true);
@@ -422,7 +424,7 @@ class TextbookAiController extends Controller
         }
 
         // 6. Optional Local Ollama fallback (only if USE_LOCAL_OLLAMA=true)
-        if (filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN)) {
+        if ((bool) config('services.ollama.enabled')) {
             $aiResponse = $this->callOllama($prompt);
             if ($aiResponse['success']) {
                 return response()->json([
@@ -446,13 +448,15 @@ class TextbookAiController extends Controller
     // ─────────────────────────────────────────────────────────────────────────
     public function search(Request $request): JsonResponse
     {
-        $query    = $request->input('q', '');
-        $grades   = $request->input('grades') ? explode(',', $request->input('grades')) : [];
-        $subject  = $request->input('subject', '');
+        $request->validate([
+            'q'       => 'required|string|max:300',
+            'grades'  => ['nullable', 'string', 'max:60', 'regex:/^\d{1,2}(,\d{1,2})*$/'],
+            'subject' => 'nullable|string|max:100',
+        ]);
 
-        if (empty($query)) {
-            return response()->json(['success' => false, 'message' => 'Query required'], 422);
-        }
+        $query    = trim($request->input('q'));
+        $grades   = $request->input('grades') ? array_map('intval', explode(',', $request->input('grades'))) : [];
+        $subject  = (string) $request->input('subject', '');
 
         $pages = $this->searchTextbook($query, $grades, $subject ? [$subject] : []);
 
@@ -785,14 +789,17 @@ class TextbookAiController extends Controller
     // ─────────────────────────────────────────────────────────────────────────
     public function status(): JsonResponse
     {
-        $dbReady     = file_exists($this->dbPath);
+        $dbFile      = file_exists($this->dbPath);
+        $lfsPointer  = $dbFile && @filesize($this->dbPath) < 4096; // the real file was not fetched by Git LFS
+        $dbReady     = false;
         $ollamaReady = false;
         $pageCount   = 0;
         $gradesCovered = [];
 
-        if ($dbReady) {
+        if ($dbFile) {
             $db = $this->openDb();
             if ($db) {
+                $dbReady = true;
                 $row = $db->query("SELECT COUNT(*) as c FROM textbook_pages")->fetch(\PDO::FETCH_ASSOC);
                 $pageCount = $row['c'] ?? 0;
                 $grades = $db->query("SELECT DISTINCT grade FROM textbook_pages ORDER BY grade")
@@ -801,22 +808,26 @@ class TextbookAiController extends Controller
             }
         }
 
-        try {
-            $resp = Http::timeout(3)->get($this->ollamaUrl . '/api/tags');
-            $ollamaReady = $resp->successful();
-        } catch (\Exception $e) {
-            $ollamaReady = false;
+        if (config('services.ollama.enabled')) {
+            try {
+                $ollamaReady = Http::timeout(3)->get($this->ollamaUrl . '/api/tags')->successful();
+            } catch (\Exception $e) {
+                $ollamaReady = false;
+            }
         }
 
         return response()->json([
             'db_ready'       => $dbReady,
+            'db_is_lfs_pointer' => $lfsPointer,
             'db_pages'       => $pageCount,
             'grades_covered' => $gradesCovered,
             'ollama_ready'   => $ollamaReady,
             'ollama_model'   => $this->ollamaModel,
-            'message'        => $dbReady
-                ? ($pageCount > 0 ? "✅ {$pageCount} pages indexed. Ready!" : "⚠️ Database empty — run setup.bat")
-                : "❌ Database not found — run setup.bat",
+            'message'        => $lfsPointer
+                ? '❌ textbooks.db is a Git LFS pointer — run "git lfs pull" on the server.'
+                : ($dbReady
+                    ? ($pageCount > 0 ? "✅ {$pageCount} pages indexed. Ready!" : "⚠️ Database empty — run setup.bat")
+                    : "❌ Database not found — run setup.bat"),
         ]);
     }
 
@@ -1540,7 +1551,7 @@ class TextbookAiController extends Controller
         try {
             $resp = $this->aiRouter->ask($prompt, [
                 'language'    => $language,
-                'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN),
+                'skip_ollama' => !(bool) config('services.ollama.enabled'),
             ]);
         } catch (\Throwable $e) {
             Log::warning('Exercise textbook solve failed: ' . $e->getMessage());
@@ -2654,7 +2665,7 @@ PROMPT;
         $res = $this->aiRouter->ask($prompt, [
             'language' => $language,
             'deep_think' => $deepThink,
-            'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN),
+            'skip_ollama' => !(bool) config('services.ollama.enabled'),
         ]);
 
         if (!($res['success'] ?? false) || trim((string) ($res['response'] ?? '')) === '') {
