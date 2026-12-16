@@ -30,10 +30,11 @@ jobs:
         with:
           php-version: '8.3'
           extensions: mbstring, pdo_sqlite
+      # flutter_app/.env is allowed: it only holds the public API address and is bundled into the app on purpose.
       - name: Secrets and private files must not be tracked
         run: |
           set -e
-          bad=$(git ls-files | grep -E '(^|/)\.env($|\.)|database\.sqlite$|service-?account.*\.json$|\.(jks|keystore|pem)$' | grep -v '\.env\.example$' || true)
+          bad=$(git ls-files | grep -E '(^|/)\.env($|\.)|database\.sqlite$|service-?account.*\.json$|\.(jks|keystore|pem)$' | grep -vE '\.env\.example$|^flutter_app/\.env$' || true)
           if [ -n "$bad" ]; then echo "Tracked private files:"; echo "$bad"; exit 1; fi
           if git grep -nIE 'AIza[0-9A-Za-z_-]{35}|GOCSPX-[0-9A-Za-z_-]{20,}|gsk_[0-9A-Za-z]{30,}|xkeysib-[0-9a-f]{40,}' -- . ; then
             echo "A key-like value is committed."; exit 1
