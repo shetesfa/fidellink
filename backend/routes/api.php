@@ -62,7 +62,9 @@ Route::prefix('ai/textbook')->group(function () {
 });
 // Generous on purpose (a student scrolling a chapter loads many pages; a school may share one IP),
 // but a scraper cannot hammer the disk and database. Images are cached by the browser for 7 days.
-Route::get('/ai/textbook/page-image/{grade}/{subject}/{page}', [TextbookAiController::class, 'pageImage'])->middleware('throttle:600,1,pimg');
+Route::get('/ai/textbook/page-image/{grade}/{subject}/{page}', [TextbookAiController::class, 'pageImage'])->middleware('throttle:600,1,pimg')
+    // Page images get their own bucket, so loading a chapter does not use up the shared 120/min API limit (bootstrap/app.php).
+    ->withoutMiddleware('throttle:120,1');
 
 // Public Past Exams Routes (Grade 6, 8, 12)
 Route::prefix('exams')->group(function () {
