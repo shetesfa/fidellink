@@ -6,6 +6,7 @@ use App\Models\AiProvider;
 use App\Models\AiUsage;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Carbon;
 
@@ -407,13 +408,36 @@ class AiRouterService
         try {
             $today = Carbon::now()->toDateString();
 
-            $usage = AiUsage::where('provider', $provider)->whereDate('date', $today)->first()
-                ?? AiUsage::create(['provider' => $provider, 'date' => $today, 'user_id' => $userId, 'request_count' => 0, 'tokens_used' => 0]);
+            // Find today's row. whereDate matches both "2026-12-16" and "2026-12-16 00:00:00".
+            $id = DB::table('ai_usage')->where('provider', $provider)->whereDate('date', $today)->orderBy('id')->value('id');
 
-            $usage->increment('request_count');
-            if ($tokens !== null && $tokens > 0) {
-                $usage->increment('tokens_used', $tokens);
+            if (!$id) {
+                // ai_usage has UNIQUE(provider, date). insertOrIgnore means that when two requests both see "no row",
+                // one inserts and the other is silently ignored instead of throwing and losing its count.
+                // The date is written in the same "Y-m-d 00:00:00" form the AiUsage model uses.
+                $now = Carbon::now();
+                DB::table('ai_usage')->insertOrIgnore([
+                    'provider'      => $provider,
+                    'user_id'       => $userId,
+                    'tokens_used'   => 0,
+                    'request_count' => 0,
+                    'date'          => Carbon::parse($today)->startOfDay()->format('Y-m-d H:i:s'),
+                    'created_at'    => $now,
+                    'updated_at'    => $now,
+                ]);
+                $id = DB::table('ai_usage')->where('provider', $provider)->whereDate('date', $today)->orderBy('id')->value('id');
             }
+
+            if (!$id) {
+                return;
+            }
+
+            // One atomic UPDATE (column = column + n): concurrent requests cannot overwrite each other's count.
+            DB::table('ai_usage')->where('id', $id)->update([
+                'request_count' => DB::raw('request_count + 1'),
+                'tokens_used'   => DB::raw('tokens_used + ' . max(0, (int) $tokens)),
+                'updated_at'    => Carbon::now(),
+            ]);
         } catch (\Throwable $e) {
             Log::warning('AI usage tracking skipped: ' . $e->getMessage());
         }

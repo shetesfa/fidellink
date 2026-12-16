@@ -60,7 +60,9 @@ Route::prefix('ai/textbook')->group(function () {
     Route::get('/chapters/{grade}/{subject}', [TextbookAiController::class, 'chapters']);
     Route::get('/status', [TextbookAiController::class, 'status']);
 });
-Route::get('/ai/textbook/page-image/{grade}/{subject}/{page}', [TextbookAiController::class, 'pageImage']);
+// Generous on purpose (a student scrolling a chapter loads many pages; a school may share one IP),
+// but a scraper cannot hammer the disk and database. Images are cached by the browser for 7 days.
+Route::get('/ai/textbook/page-image/{grade}/{subject}/{page}', [TextbookAiController::class, 'pageImage'])->middleware('throttle:600,1,pimg');
 
 // Public Past Exams Routes (Grade 6, 8, 12)
 Route::prefix('exams')->group(function () {

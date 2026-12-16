@@ -8,6 +8,8 @@ use App\Services\AiRouterService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -161,5 +163,72 @@ class AiRouterServiceTest extends TestCase
         Http::fake(['*' => Http::response('', 503)]);
 
         $this->assertSame(['success' => false, 'response' => '', 'provider' => 'none'], $this->ask());
+    }
+
+    private function trackUsage(string $provider, ?int $tokens): void
+    {
+        $router = app(AiRouterService::class);
+        $m = new \ReflectionMethod($router, 'trackUsage');
+        $m->invoke($router, $provider, null, $tokens);
+    }
+
+    public function test_many_requests_in_one_day_make_one_row_with_exact_totals(): void
+    {
+        for ($i = 1; $i <= 7; $i++) {
+            $this->trackUsage('groq', $i * 10); // 10+20+...+70 = 280
+        }
+        $this->trackUsage('groq', null); // no token info: still one request
+
+        $this->assertSame(1, DB::table('ai_usage')->where('provider', 'groq')->count());
+        $row = DB::table('ai_usage')->where('provider', 'groq')->first();
+        $this->assertSame(8, (int) $row->request_count);
+        $this->assertSame(280, (int) $row->tokens_used);
+    }
+
+    public function test_a_request_that_loses_the_insert_race_is_still_counted(): void
+    {
+        // Another request creates today's row right after this one saw "no row yet".
+        $raced = false;
+        DB::listen(function ($query) use (&$raced) {
+            if (!$raced && str_starts_with(strtolower($query->sql), 'select') && str_contains($query->sql, 'ai_usage')) {
+                $raced = true;
+                DB::table('ai_usage')->insert([
+                    'provider' => 'cohere', 'tokens_used' => 5, 'request_count' => 1,
+                    'date' => Carbon::today()->format('Y-m-d H:i:s'), 'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+        });
+
+        $this->trackUsage('cohere', 20);
+
+        $this->assertSame(1, DB::table('ai_usage')->where('provider', 'cohere')->count(), 'no duplicate day row');
+        $row = DB::table('ai_usage')->where('provider', 'cohere')->first();
+        $this->assertSame(2, (int) $row->request_count, 'the racing request and this one are both counted');
+        $this->assertSame(25, (int) $row->tokens_used);
+    }
+
+    public function test_an_older_plain_date_row_is_reused_not_duplicated(): void
+    {
+        DB::table('ai_usage')->insert([
+            'provider' => 'mistral', 'tokens_used' => 100, 'request_count' => 3,
+            'date' => Carbon::today()->toDateString(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->trackUsage('mistral', 11);
+
+        $this->assertSame(1, DB::table('ai_usage')->where('provider', 'mistral')->count());
+        $row = DB::table('ai_usage')->where('provider', 'mistral')->first();
+        $this->assertSame(4, (int) $row->request_count);
+        $this->assertSame(111, (int) $row->tokens_used);
+    }
+
+    public function test_a_new_day_starts_a_new_row(): void
+    {
+        $this->trackUsage('groq', 1);
+        Carbon::setTestNow(Carbon::now()->addDay());
+        $this->trackUsage('groq', 1);
+        Carbon::setTestNow();
+
+        $this->assertSame(2, DB::table('ai_usage')->where('provider', 'groq')->count());
     }
 }
