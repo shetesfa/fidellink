@@ -64,7 +64,7 @@ class TextbookAiController extends Controller
             'deep_think' => 'nullable|boolean',
             'history'    => 'nullable|array|max:30',
             'history.*'         => 'array',
-            'history.*.content' => 'required|string|min:1|max:8000',
+            'history.*.content' => 'required|string|min:1|max:30000',
             'history.*.role'    => 'required|string|in:user,assistant',
         ]);
 
