@@ -45,6 +45,18 @@ return [
         'model' => env('HUGGINGFACE_MODEL', 'mistralai/Mistral-7B-Instruct-v0.2'),
     ],
 
+    // Where the web app lives (Google sign-in sends the student back here).
+    'frontend' => [
+        'url' => env('FRONTEND_URL', 'https://shetesfa.github.io/fidellink'),
+    ],
+
+    // Optional local Ollama server (off unless USE_LOCAL_OLLAMA=true).
+    'ollama' => [
+        'enabled' => filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN),
+        'url' => env('OLLAMA_URL', 'http://127.0.0.1:11434'),
+        'model' => env('OLLAMA_MODEL', 'qwen2.5:0.5b'),
+    ],
+
     // Added in the Meetings stage. Default (meet.jit.si) needs no JWT/secret -
     // only fill app_id/app_secret if you switch to a self-hosted, JWT-secured
     // Jitsi instance.

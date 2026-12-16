@@ -1,0 +1,36 @@
+name: Flutter checks
+
+on:
+  pull_request:
+    paths:
+      - 'flutter_app/**'
+      - '.github/workflows/flutter-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: flutter_app
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Create a placeholder .env (the app reads it at start-up; no real values)
+        working-directory: flutter_app
+        run: printf 'API_BASE_URL=http://localhost/api\n' > .env
+      - name: Install dependencies
+        working-directory: flutter_app
+        run: flutter pub get
+      # Errors fail the check. Warnings and style hints are listed but do not,
+      # because the project has older ones that are not part of this audit.
+      - name: Analyze
+        working-directory: flutter_app
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Unit tests
+        working-directory: flutter_app
+        run: flutter test

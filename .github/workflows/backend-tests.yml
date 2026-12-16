@@ -6,6 +6,10 @@ on:
     paths:
       - 'backend/**'
       - '.github/workflows/backend-tests.yml'
+  pull_request:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-tests.yml'
   workflow_dispatch:
 
 permissions:
@@ -15,13 +19,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      # No Git LFS here: the tests never need the 1 GB textbook database,
+      # and a missing database is itself something the tests cover.
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: backend
+          sparse-checkout: |
+            backend
+            .gitignore
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
           extensions: mbstring, pdo_sqlite
+      - name: Syntax check every PHP file
+        working-directory: backend
+        run: find app routes config database tests -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
       # app.php references this provider but it is not in the repository yet.
       - name: Add an empty AppServiceProvider if it is missing
         working-directory: backend

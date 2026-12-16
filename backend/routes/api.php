@@ -35,9 +35,10 @@ use App\Http\Controllers\Api\GradePackController;
 
 // Public Textbook AI Routes
 Route::prefix('ai/textbook')->group(function () {
-    Route::post('/', [TextbookAiController::class, 'query']);
-    Route::post('/query', [TextbookAiController::class, 'query']);
-    Route::get('/search', [TextbookAiController::class, 'search']);
+    // Open to guests, so it is limited by IP: 30 a minute and 600 a day (a school can share one IP).
+    Route::post('/', [TextbookAiController::class, 'query'])->middleware(['throttle:30,1,tq', 'throttle:600,1440,tq-day']);
+    Route::post('/query', [TextbookAiController::class, 'query'])->middleware(['throttle:30,1,tq', 'throttle:600,1440,tq-day']);
+    Route::get('/search', [TextbookAiController::class, 'search'])->middleware('throttle:60,1,tsearch');
     // Signed-in users only: these spend Gemini quota. 6 per minute and 40 photos per day each.
     Route::post('/photo', [TextbookAiController::class, 'photoStart'])
         ->middleware(['auth:sanctum', 'active.user', 'throttle:6,1,photo', 'throttle:40,1440,photo-day']);
@@ -54,12 +55,16 @@ Route::prefix('ai/textbook')->group(function () {
     });
     Route::get('/departments', [TextbookAiController::class, 'departments']);
     Route::get('/books', [TextbookAiController::class, 'books']);
-    Route::get('/download', [TextbookAiController::class, 'downloadBook']);
+    Route::get('/download', [TextbookAiController::class, 'downloadBook'])->middleware('throttle:10,1,tbook');
     Route::get('/page', [TextbookAiController::class, 'page']);
     Route::get('/chapters/{grade}/{subject}', [TextbookAiController::class, 'chapters']);
     Route::get('/status', [TextbookAiController::class, 'status']);
 });
-Route::get('/ai/textbook/page-image/{grade}/{subject}/{page}', [TextbookAiController::class, 'pageImage']);
+// Generous on purpose (a student scrolling a chapter loads many pages; a school may share one IP),
+// but a scraper cannot hammer the disk and database. Images are cached by the browser for 7 days.
+Route::get('/ai/textbook/page-image/{grade}/{subject}/{page}', [TextbookAiController::class, 'pageImage'])->middleware('throttle:600,1,pimg')
+    // Page images get their own bucket, so loading a chapter does not use up the shared 120/min API limit (bootstrap/app.php).
+    ->withoutMiddleware('throttle:120,1');
 
 // Public Past Exams Routes (Grade 6, 8, 12)
 Route::prefix('exams')->group(function () {

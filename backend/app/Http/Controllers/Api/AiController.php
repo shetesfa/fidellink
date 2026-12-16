@@ -144,7 +144,7 @@ class AiController extends Controller
     {
         $providers = AiProvider::orderBy('priority')->get()->map(function ($provider) {
             $today = Carbon::now()->toDateString();
-            $usage = AiUsage::where('provider', $provider->name)->where('date', $today)->first();
+            $usage = AiUsage::where('provider', $provider->name)->whereDate('date', $today)->first();
 
             return [
                 'name' => $provider->name,

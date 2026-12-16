@@ -41,8 +41,8 @@ class TextbookAiController extends Controller
     {
         $this->aiRouter     = $aiRouter;
         $this->dbPath       = base_path('../textbook_ai/data/textbooks.db');
-        $this->ollamaUrl    = env('OLLAMA_URL', 'http://localhost:11434');
-        $this->ollamaModel  = env('OLLAMA_MODEL', 'qwen2.5:0.5b');
+        $this->ollamaUrl    = config('services.ollama.url', 'http://localhost:11434');
+        $this->ollamaModel  = config('services.ollama.model', 'qwen2.5:0.5b');
         $this->imagesBasePath = base_path('../textbook_ai/data/page_images');
     }
 
@@ -62,7 +62,10 @@ class TextbookAiController extends Controller
             'subjects.*' => 'nullable|string|max:100',
             'language'   => 'nullable|string|in:en,am,om,ti',
             'deep_think' => 'nullable|boolean',
-            'history'    => 'nullable|array',
+            'history'    => 'nullable|array|max:30',
+            'history.*'         => 'array',
+            'history.*.content' => 'required|string|min:1|max:8000',
+            'history.*.role'    => 'required|string|in:user,assistant',
         ]);
 
         $question  = trim($request->input('question'));
@@ -384,7 +387,7 @@ class TextbookAiController extends Controller
         $routerOpts = [
             'language' => $language,
             'deep_think' => $deepThink,
-            'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN),
+            'skip_ollama' => !(bool) config('services.ollama.enabled'),
         ];
         // Let the AI SEE the real book page(s): diagrams, tables and formulas that OCR text loses.
         $wantsVision = $presetPages !== null || $deepThink || in_array($intent, ['page_explain', 'followup_part', 'simplify'], true);
@@ -422,7 +425,7 @@ class TextbookAiController extends Controller
         }
 
         // 6. Optional Local Ollama fallback (only if USE_LOCAL_OLLAMA=true)
-        if (filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN)) {
+        if ((bool) config('services.ollama.enabled')) {
             $aiResponse = $this->callOllama($prompt);
             if ($aiResponse['success']) {
                 return response()->json([
@@ -446,13 +449,15 @@ class TextbookAiController extends Controller
     // ─────────────────────────────────────────────────────────────────────────
     public function search(Request $request): JsonResponse
     {
-        $query    = $request->input('q', '');
-        $grades   = $request->input('grades') ? explode(',', $request->input('grades')) : [];
-        $subject  = $request->input('subject', '');
+        $request->validate([
+            'q'       => 'required|string|max:300',
+            'grades'  => ['nullable', 'string', 'max:60', 'regex:/^\d{1,2}(,\d{1,2})*$/'],
+            'subject' => 'nullable|string|max:100',
+        ]);
 
-        if (empty($query)) {
-            return response()->json(['success' => false, 'message' => 'Query required'], 422);
-        }
+        $query    = trim($request->input('q'));
+        $grades   = $request->input('grades') ? array_map('intval', explode(',', $request->input('grades'))) : [];
+        $subject  = (string) $request->input('subject', '');
 
         $pages = $this->searchTextbook($query, $grades, $subject ? [$subject] : []);
 
@@ -523,13 +528,22 @@ class TextbookAiController extends Controller
             // Redirect to the raw file so the app still shows the exact
             // book page (zoom works on the loaded image).
             $cdnPath = $dbImagePath ?? "grade_{$grade}/{$subjectDir}/p{$padPage}.jpg";
-            return redirect("https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/page_images/{$cdnPath}");
+            // The redirect itself may be cached, so a page is looked up once per day per device, not on every view.
+            return redirect("https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/page_images/{$cdnPath}")
+                ->header('Cache-Control', 'public, max-age=86400');
         }
 
-        return response()->file($resolvedPath, [
+        $mtime = (int) @filemtime($resolvedPath);
+        $size  = (int) @filesize($resolvedPath);
+        $response = response()->file($resolvedPath, [
             'Content-Type'  => 'image/jpeg',
-            'Cache-Control' => 'public, max-age=86400',
+            'Cache-Control' => 'public, max-age=604800',
         ]);
+        // ETag from modified time + size (cheap, no file hashing): the browser can ask "changed?" and get a 304.
+        $response->setEtag(md5($resolvedPath . '|' . $mtime . '|' . $size));
+        $response->isNotModified($request);
+
+        return $response;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -785,38 +799,54 @@ class TextbookAiController extends Controller
     // ─────────────────────────────────────────────────────────────────────────
     public function status(): JsonResponse
     {
-        $dbReady     = file_exists($this->dbPath);
+        $inspect     = $this->inspectDb();
+        $dbReady     = false;
         $ollamaReady = false;
         $pageCount   = 0;
         $gradesCovered = [];
 
-        if ($dbReady) {
+        if ($inspect === 'ok') {
             $db = $this->openDb();
             if ($db) {
-                $row = $db->query("SELECT COUNT(*) as c FROM textbook_pages")->fetch(\PDO::FETCH_ASSOC);
-                $pageCount = $row['c'] ?? 0;
-                $grades = $db->query("SELECT DISTINCT grade FROM textbook_pages ORDER BY grade")
-                    ->fetchAll(\PDO::FETCH_COLUMN);
-                $gradesCovered = $grades;
+                try {
+                    $row = $db->query("SELECT COUNT(*) as c FROM textbook_pages")->fetch(\PDO::FETCH_ASSOC);
+                    $pageCount = (int) ($row['c'] ?? 0);
+                    $gradesCovered = $db->query("SELECT DISTINCT grade FROM textbook_pages ORDER BY grade")
+                        ->fetchAll(\PDO::FETCH_COLUMN);
+                    $dbReady = true;
+                } catch (\Throwable $e) {
+                    $inspect = 'no_table'; // a SQLite file, but not the textbook database
+                }
+            } else {
+                $inspect = 'unreadable';
             }
         }
+        $lfsPointer = $inspect === 'lfs_pointer';
 
-        try {
-            $resp = Http::timeout(3)->get($this->ollamaUrl . '/api/tags');
-            $ollamaReady = $resp->successful();
-        } catch (\Exception $e) {
-            $ollamaReady = false;
+        if (config('services.ollama.enabled')) {
+            try {
+                $ollamaReady = Http::timeout(3)->get($this->ollamaUrl . '/api/tags')->successful();
+            } catch (\Exception $e) {
+                $ollamaReady = false;
+            }
         }
 
         return response()->json([
             'db_ready'       => $dbReady,
+            'db_is_lfs_pointer' => $lfsPointer,
+            'db_state'       => $inspect, // ok | missing | lfs_pointer | not_sqlite | no_table | unreadable
             'db_pages'       => $pageCount,
             'grades_covered' => $gradesCovered,
             'ollama_ready'   => $ollamaReady,
             'ollama_model'   => $this->ollamaModel,
-            'message'        => $dbReady
-                ? ($pageCount > 0 ? "✅ {$pageCount} pages indexed. Ready!" : "⚠️ Database empty — run setup.bat")
-                : "❌ Database not found — run setup.bat",
+            'message'        => match (true) {
+                $lfsPointer                => '❌ textbooks.db is a Git LFS pointer — run "git lfs pull" on the server.',
+                $inspect === 'not_sqlite'  => '❌ textbooks.db is not a SQLite database (damaged or wrong file).',
+                $inspect === 'no_table'    => '❌ textbooks.db has no textbook_pages table.',
+                $inspect === 'unreadable'  => '❌ textbooks.db could not be opened — see the server log.',
+                $dbReady                   => $pageCount > 0 ? "✅ {$pageCount} pages indexed. Ready!" : "⚠️ Database empty — run setup.bat",
+                default                    => "❌ Database not found — run setup.bat",
+            },
         ]);
     }
 
@@ -824,13 +854,39 @@ class TextbookAiController extends Controller
     //  Private helpers
     // ─────────────────────────────────────────────────────────────────────────
 
+    /**
+     * Look at the real bytes of textbooks.db (not its size):
+     *   ok          – starts with the SQLite header "SQLite format 3\0"
+     *   lfs_pointer – a text file that starts with the Git LFS pointer line
+     *   not_sqlite  – exists but is neither (damaged, HTML error page, ...)
+     *   missing     – no file
+     */
+    private function inspectDb(): string
+    {
+        if (!is_file($this->dbPath)) {
+            return 'missing';
+        }
+        $head = @file_get_contents($this->dbPath, false, null, 0, 256);
+        if ($head === false || $head === '') {
+            return 'not_sqlite';
+        }
+        if (strncmp($head, "SQLite format 3\0", 16) === 0) {
+            return 'ok';
+        }
+        if (strncmp($head, 'version https://git-lfs.github.com/spec/v1', 42) === 0) {
+            return 'lfs_pointer';
+        }
+
+        return 'not_sqlite';
+    }
+
     private function openDb(): ?\PDO
     {
-        if (!file_exists($this->dbPath)) return null;
-        // textbooks.db is stored with Git LFS. If the deploy did not pull the real
-        // file, only a ~130 byte text pointer exists and every query would crash.
-        if (@filesize($this->dbPath) < 4096) {
-            Log::error('TextbookAI: textbooks.db is missing or is an LFS pointer (run git lfs pull).');
+        $state = $this->inspectDb();
+        if ($state !== 'ok') {
+            if ($state !== 'missing') {
+                Log::error("TextbookAI: textbooks.db is unusable ({$state})" . ($state === 'lfs_pointer' ? ' — run git lfs pull.' : '.'));
+            }
             return null;
         }
         try {
@@ -1540,7 +1596,7 @@ class TextbookAiController extends Controller
         try {
             $resp = $this->aiRouter->ask($prompt, [
                 'language'    => $language,
-                'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN),
+                'skip_ollama' => !(bool) config('services.ollama.enabled'),
             ]);
         } catch (\Throwable $e) {
             Log::warning('Exercise textbook solve failed: ' . $e->getMessage());
@@ -2654,7 +2710,7 @@ PROMPT;
         $res = $this->aiRouter->ask($prompt, [
             'language' => $language,
             'deep_think' => $deepThink,
-            'skip_ollama' => !filter_var(env('USE_LOCAL_OLLAMA', false), FILTER_VALIDATE_BOOLEAN),
+            'skip_ollama' => !(bool) config('services.ollama.enabled'),
         ]);
 
         if (!($res['success'] ?? false) || trim((string) ($res['response'] ?? '')) === '') {

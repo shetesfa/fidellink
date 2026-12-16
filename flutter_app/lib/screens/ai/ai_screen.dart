@@ -227,11 +227,16 @@ class _AiScreenState extends State<AiScreen> {
       Map<String, dynamic> result;
 
       if (_textbookMode && _selectedGrades.isNotEmpty) {
+        // The server only accepts non-empty messages of at most 8000 characters.
         final history = _msgs.length > 1
-            ? _msgs.takeLast(10).map((m) => {
-                'role': m.isAi ? 'assistant' : 'user',
-                'content': m.text,
-              }).toList()
+            ? _msgs
+                .takeLast(10)
+                .where((m) => m.text.trim().isNotEmpty)
+                .map((m) => {
+                      'role': m.isAi ? 'assistant' : 'user',
+                      'content': m.text.length > 8000 ? m.text.substring(0, 8000) : m.text,
+                    })
+                .toList()
             : [];
         // Remember the book pages shown in the last answer, so "I did not understand this
         // part" / "quiz me on this page" keep working on the same pages.
