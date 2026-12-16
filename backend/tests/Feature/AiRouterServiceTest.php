@@ -100,6 +100,19 @@ class AiRouterServiceTest extends TestCase
         Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'groq') || str_contains($r->url(), 'huggingface'));
     }
 
+    public function test_the_daily_limit_counts_every_answer_and_stops_the_provider(): void
+    {
+        $this->provider('groq', 1, 2);
+        $this->provider('mistral', 2);
+        Http::fake(['*' => Http::response(['choices' => [['message' => ['content' => 'ok']]]])]);
+
+        $this->assertSame('Groq', $this->ask()['provider']);
+        $this->assertSame('Groq', $this->ask()['provider']);
+        $this->assertSame('Mistral', $this->ask()['provider']); // groq reached 2 of 2
+        $this->assertSame(1, AiUsage::where('provider', 'groq')->count(), 'one usage row per provider per day');
+        $this->assertSame(2, (int) AiUsage::where('provider', 'groq')->value('request_count'));
+    }
+
     public function test_cohere_receives_both_sides_of_the_conversation(): void
     {
         $this->provider('cohere', 1);

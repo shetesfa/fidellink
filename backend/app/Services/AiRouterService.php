@@ -395,7 +395,9 @@ class AiRouterService
     private function isLimitReached(string $provider, int $limit): bool
     {
         $today = Carbon::now()->toDateString();
-        $usage = AiUsage::where('provider', $provider)->where('date', $today)->first();
+        // whereDate: the "date" cast stores "2026-12-16 00:00:00", so a plain = '2026-12-16' never matches
+        // on SQLite and the daily limit was never enforced.
+        $usage = AiUsage::where('provider', $provider)->whereDate('date', $today)->first();
 
         return $usage ? $usage->request_count >= $limit : false;
     }
@@ -405,10 +407,8 @@ class AiRouterService
         try {
             $today = Carbon::now()->toDateString();
 
-            $usage = AiUsage::firstOrCreate(
-                ['provider' => $provider, 'date' => $today],
-                ['user_id' => $userId, 'request_count' => 0, 'tokens_used' => 0]
-            );
+            $usage = AiUsage::where('provider', $provider)->whereDate('date', $today)->first()
+                ?? AiUsage::create(['provider' => $provider, 'date' => $today, 'user_id' => $userId, 'request_count' => 0, 'tokens_used' => 0]);
 
             $usage->increment('request_count');
             if ($tokens !== null && $tokens > 0) {
