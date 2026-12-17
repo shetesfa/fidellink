@@ -15,7 +15,18 @@ return [
     |
     */
 
-    'default' => env('BROADCAST_CONNECTION', 'null'),
+    // A socket driver without an app key (or without a host) cannot work; fall back to "null" so
+    // sending a chat message never tries to reach a server that does not exist.
+    'default' => (function () {
+        $driver = env('BROADCAST_CONNECTION', 'null');
+        if ($driver === 'reverb' && (!env('REVERB_APP_KEY') || !env('REVERB_HOST'))) {
+            return 'null';
+        }
+        if ($driver === 'pusher' && !env('PUSHER_APP_KEY')) {
+            return 'null';
+        }
+        return $driver;
+    })(),
 
     /*
     |--------------------------------------------------------------------------

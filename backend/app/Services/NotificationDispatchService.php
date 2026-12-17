@@ -43,7 +43,7 @@ class NotificationDispatchService
         // action (publishing a lesson, assignment, quiz or announcement) from
         // succeeding when Reverb is offline.
         try {
-            broadcast(new NotificationCreated($notification))->toOthers();
+            \App\Support\SafeBroadcast::send(new NotificationCreated($notification));
         } catch (\Throwable $e) {
             \Log::warning('Realtime notification failed.', ['error' => $e->getMessage()]);
         }

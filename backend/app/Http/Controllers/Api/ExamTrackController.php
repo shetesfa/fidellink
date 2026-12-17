@@ -83,7 +83,7 @@ class ExamTrackController extends Controller
     }
 
     /** Past-exam questions that are (nearly) the student's question, best first. */
-    private function findMatches(string $question, array $examGrades): array
+    public function findMatches(string $question, array $examGrades): array
     {
         $db = $this->openExamDb();
         if (!$db) {

@@ -205,6 +205,7 @@ trait PhotoHelp
             }
         }
         $session['pages'] = array_slice(array_values($pages), 0, 5);
+        $session['exam_match'] = $this->photoExamMatch($session, $q['question']);
 
         $hint = $this->ladderText($session, 1);
         if ($hint === null) {
@@ -599,7 +600,55 @@ trait PhotoHelp
             'pages'         => $pages,
             'needs_attempt' => $s['step'] === 3,
             'done'          => $s['step'] >= 4,
+            'exam_match'    => $this->photoExamPayload($s),
         ]);
+    }
+
+    /** Past-exam matches for the photographed question; uses the student's track, else the exam of the photo's grade. */
+    private function photoExamMatch(array $s, string $question): array
+    {
+        try {
+            $track = null;
+            if (!empty($s['user'])) {
+                $track = \App\Support\ExamTracks::find(\App\Models\User::whereKey($s['user'])->value('exam_track'));
+            }
+            if (!$track) {
+                foreach (\App\Support\ExamTracks::all() as $t) {
+                    if (in_array((int) $s['grade'], $t['grades'], true)) { $track = $t; break; }
+                }
+            }
+            $examGrades = $track ? [$track['exam_grade']] : [];
+
+            return app(\App\Http\Controllers\Api\ExamTrackController::class)->findMatches($question, $examGrades);
+        } catch (\Throwable $e) {
+            Log::warning('Photo exam match failed: ' . $e->getMessage());
+
+            return [];
+        }
+    }
+
+    /** The answer letter/text and explanation are shown only at step 4 (done). */
+    private function photoExamPayload(array $s): array
+    {
+        $reveal = ($s['step'] ?? 0) >= 4;
+        $matches = [];
+        foreach ((array) ($s['exam_match'] ?? []) as $m) {
+            $row = [
+                'title'           => $m['title'],
+                'year_ec'         => $m['year_ec'],
+                'exam_type'       => $m['exam_type'],
+                'grade'           => $m['grade'],
+                'subject'         => $m['subject'],
+                'question_number' => $m['question_number'],
+                'similarity'      => $m['similarity'],
+                'has_answer'      => $m['answer'] !== null,
+                'answer'          => $reveal ? $m['answer'] : null,
+                'explanation'     => $reveal ? $m['explanation'] : null,
+            ];
+            $matches[] = $row;
+        }
+
+        return ['found' => $matches !== [], 'answer_revealed' => $reveal, 'matches' => $matches];
     }
 
     private function photoError(string $language, string $kind): JsonResponse

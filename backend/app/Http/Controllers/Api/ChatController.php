@@ -218,7 +218,7 @@ class ChatController extends Controller
         $request->validate(['body' => ['required', 'string', 'max:5000']]);
 
         $message->update(['body' => $request->body, 'is_edited' => true]);
-        broadcast(new MessageUpdated($message))->toOthers();
+        \App\Support\SafeBroadcast::send(new MessageUpdated($message));
 
         return response()->json(['success' => true, 'message' => 'Message edited.', 'data' => ['message' => $message]]);
     }
@@ -233,7 +233,7 @@ class ChatController extends Controller
         }
 
         $message->update(['is_deleted' => true, 'body' => null]);
-        broadcast(new MessageUpdated($message))->toOthers();
+        \App\Support\SafeBroadcast::send(new MessageUpdated($message));
 
         return response()->json(['success' => true, 'message' => 'Message deleted.']);
     }
@@ -246,7 +246,7 @@ class ChatController extends Controller
         $this->ensureCanAccessMessage($request, $message);
 
         $message->update(['is_pinned' => !$message->is_pinned]);
-        broadcast(new MessageUpdated($message))->toOthers();
+        \App\Support\SafeBroadcast::send(new MessageUpdated($message));
 
         return response()->json(['success' => true, 'data' => ['is_pinned' => $message->is_pinned]]);
     }
@@ -261,7 +261,7 @@ class ChatController extends Controller
         $request->validate(['emoji' => ['required', 'string', 'max:8']]);
 
         $reactions = $message->toggleReaction($request->user()->id, $request->emoji);
-        broadcast(new MessageUpdated($message))->toOthers();
+        \App\Support\SafeBroadcast::send(new MessageUpdated($message));
 
         return response()->json(['success' => true, 'data' => ['reactions' => $reactions]]);
     }
@@ -297,7 +297,7 @@ class ChatController extends Controller
             'client_message_id' => $request->client_message_id,
         ]);
 
-        broadcast(new \App\Events\MessageSent($forwarded))->toOthers();
+        \App\Support\SafeBroadcast::send(new \App\Events\MessageSent($forwarded));
 
         return response()->json(['success' => true, 'message' => 'Message forwarded.', 'data' => ['message' => $forwarded]], 201);
     }
@@ -367,12 +367,12 @@ class ChatController extends Controller
             $this->ensureMember($request, $group);
         }
 
-        broadcast(new UserTyping(
+        \App\Support\SafeBroadcast::send(new UserTyping(
             $request->user()->id,
             $request->user()->fullName(),
             $request->receiver_id,
             $request->group_id,
-        ))->toOthers();
+        ));
 
         return response()->json(['success' => true]);
     }

@@ -269,8 +269,8 @@ class QuizController extends Controller
                     return response()->json(['success' => false, 'message' => 'This quiz is timed. Please open it again to start.'], 422);
                 }
                 $elapsed = max(0, now()->timestamp - (int) $startedAt);
-                // 90 seconds of grace for a slow network, then the time is over.
-                if ($elapsed > $quiz->time_limit_minutes * 60 + 90) {
+                // 30 seconds of grace for a slow network, then the time is over.
+                if ($elapsed > $quiz->time_limit_minutes * 60 + self::TIME_GRACE_SECONDS) {
                     Cache::forget($this->startKey($quiz, $request->user()->id));
                     return response()->json(['success' => false, 'message' => 'Time is over for this quiz.'], 422);
                 }
@@ -327,6 +327,8 @@ class QuizController extends Controller
             'data' => $responseData,
         ]);
     }
+
+    private const TIME_GRACE_SECONDS = 30;
 
     private function startKey(Quiz $quiz, int $userId): string
     {
