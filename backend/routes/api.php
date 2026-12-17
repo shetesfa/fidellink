@@ -45,6 +45,12 @@ Route::prefix('ai/textbook')->group(function () {
     Route::post('/photo/next', [TextbookAiController::class, 'photoNext'])
         ->middleware(['auth:sanctum', 'active.user', 'throttle:20,1,photo-next']);
 
+    // Full-unit review: where the unit is (no AI) and the AI review of one part of it.
+    Route::post('/unit/outline', [TextbookAiController::class, 'unitOutline'])
+        ->middleware(['auth:sanctum', 'active.user', 'throttle:30,1,unit-outline']);
+    Route::post('/unit/part', [TextbookAiController::class, 'unitPart'])
+        ->middleware(['auth:sanctum', 'active.user', 'throttle:10,1,unit-part', 'throttle:120,1440,unit-part-day']);
+
     // Root-gap finder, knowledge tree and spaced review.
     Route::prefix('learn')->middleware(['auth:sanctum', 'active.user', 'throttle:30,1,learn'])->group(function () {
         Route::post('/root', [TextbookAiController::class, 'rootStart']);

@@ -27,6 +27,7 @@ class TextbookAiController extends Controller
 {
     use Concerns\PhotoHelp;
     use Concerns\RootFinder;
+    use Concerns\UnitReview;
 
     // ── Config ──────────────────────────────────────────────────────────────
     private string $dbPath;
@@ -160,6 +161,12 @@ class TextbookAiController extends Controller
                     }
                 }
             }
+        }
+
+        // "Explain all of Unit 1": offer the full-unit review (every page of the unit) instead of answering from 2 pages.
+        $unitIntro = $this->unitReviewIntro($question, (array) $grades, (array) $subjects, $language);
+        if ($unitIntro !== null) {
+            return $unitIntro;
         }
 
         // 1. Detect Intent

@@ -6,6 +6,7 @@ import '../../core/api_client.dart';
 import '../../core/api_config.dart';
 import '../books/book_reader_screen.dart';
 import 'photo_help_screen.dart';
+import 'unit_review_screen.dart';
 
 // Modern Gemini / ChatGPT-inspired dark palette
 const _bg       = Color(0xFF0B0F1E);
@@ -291,6 +292,10 @@ class _AiScreenState extends State<AiScreen> {
               .toList() ??
           <String>[];
 
+      final unitReview = result['unit_review'] is Map
+          ? Map<String, dynamic>.from(result['unit_review'] as Map)
+          : null;
+
       setState(() {
         _msgs.add(_Msg(
           isAi: true,
@@ -298,6 +303,7 @@ class _AiScreenState extends State<AiScreen> {
           provider: provider,
           pages: pages,
           actions: actions,
+          unitReview: unitReview,
         ));
         _loading = false;
       });
@@ -1013,6 +1019,24 @@ class _AiScreenState extends State<AiScreen> {
                         ),
                       ),
                     ],
+                    if (m.unitReview != null) ...[
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        icon: const Icon(Icons.menu_book),
+                        label: Text(_language == 'am' ? 'ክለሳውን ጀምር' : 'Start the review'),
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => UnitReviewScreen(
+                              grade: (m.unitReview!['grade'] as num).toInt(),
+                              subject: m.unitReview!['subject'].toString(),
+                              unit: (m.unitReview!['unit'] as num).toInt(),
+                              language: _language,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                     if (i == _msgs.length - 1 && m.actions.isNotEmpty && !_loading) ...[
                       const SizedBox(height: 10),
                       Wrap(
@@ -1342,8 +1366,9 @@ class _Msg {
   final String? provider;
   final List<Map<String, dynamic>> pages;
   final List<String> actions;
+  final Map<String, dynamic>? unitReview; // {grade, subject, unit, total_parts}: offer the full-unit review
 
-  _Msg({required this.isAi, required this.text, this.provider, this.pages = const [], this.actions = const []});
+  _Msg({required this.isAi, required this.text, this.provider, this.pages = const [], this.actions = const [], this.unitReview});
 }
 
 extension on Iterable<_Msg> {
