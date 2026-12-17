@@ -28,6 +28,7 @@ class TextbookAiController extends Controller
     use Concerns\PhotoHelp;
     use Concerns\RootFinder;
     use Concerns\UnitReview;
+    use Concerns\TrackPages;
 
     // ── Config ──────────────────────────────────────────────────────────────
     private string $dbPath;
