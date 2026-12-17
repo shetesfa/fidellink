@@ -220,6 +220,10 @@ class TextbookAiController extends Controller
             $intent = 'page_explain';
             $forceFull = true;
             $resolvedTopic = "page {$tutor['start']} of {$subj}";
+            if (!empty($tutor['phrase'])) {
+                $focusPhrase = $tutor['phrase'];
+                $resolvedTopic .= " — focus on {$tutor['phrase']}";
+            }
             $nextPage = $tutor['end'] + 1;
             $tutorActions = ['I did not understand this part', 'Give an example', 'Quiz me on this page', "Explain page {$nextPage}"];
         } elseif ($tutor['mode'] === 'followup_part') {
@@ -1956,9 +1960,9 @@ class TextbookAiController extends Controller
     {
         $patterns = [
             '/\b(?:pages?|pgs?|p)\.?\s*(?:no\.?|number|num\.?|#)?\s*(\d{1,4})(?:\s*(?:-|\x{2013}|to|and|&)\s*(\d{1,4}))?(?!\d)/iu',
-            '/ገጽ\s*(?:ቁጥር\s*)?(\d{1,4})(?:\s*(?:-|\x{2013}|እስከ)\s*(\d{1,4}))?/u',
+            '/ገ[ጽፅ]\s*(?:ቁጥር\s*)?(\d{1,4})(?:\s*(?:-|\x{2013}|እስከ)\s*(\d{1,4}))?/u',
             '/\b(\d{1,4})\s*(?:st|nd|rd|th)\s+page\b/iu',
-            '/(\d{1,4})\s*ኛ?\s*ገጽ/u',
+            '/(\d{1,4})\s*ኛ?\s*ገ[ጽፅ]/u',
         ];
         foreach ($patterns as $pat) {
             if (preg_match($pat, $q, $m)) {
@@ -2016,7 +2020,14 @@ class TextbookAiController extends Controller
     {
         $page = $this->parsePageRequest($question);
         if ($page !== null) {
-            return ['mode' => 'page_explain', 'start' => $page['start'], 'end' => $page['end'], 'phrase' => ''];
+            // "ገፅ 37 ምሳሌ 1": the named example/exercise may start on the next
+            // printed page, so include it and focus the answer on that item.
+            $phrase = '';
+            if (preg_match('/(ምሳሌ|example|exercise|መልመጃ|ተግባር)\s*(\d{1,2})/iu', $question, $em)) {
+                $phrase = $em[1] . ' ' . $em[2];
+                $page['end'] = min($page['end'] + 1, $page['start'] + 2);
+            }
+            return ['mode' => 'page_explain', 'start' => $page['start'], 'end' => $page['end'], 'phrase' => $phrase];
         }
 
         $confused = (bool) preg_match(
