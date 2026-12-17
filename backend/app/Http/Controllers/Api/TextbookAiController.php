@@ -2549,7 +2549,7 @@ class TextbookAiController extends Controller
             'why_question' => "The student is asking WHY: '{$question}'. Focus directly on explaining the scientific reason/cause using facts from the textbook sources.",
             'give_example' => "The student asked for EXAMPLES regarding '{$resolvedTopic}'. Provide AT LEAST 2 distinct, concrete worked examples directly from the textbook pages above (e.g. Example 1 and Example 2), citing each page number clearly.",
             'create_quiz'  => "The student typed 'Quiz me'. Generate 3 practice quiz questions (MCQ + Short Answer) directly grounded in the textbook sources below, including an Answer Key with page citations.",
-            'page_explain' => "The student says they did NOT understand the textbook page(s) shown below (the page number they asked for). Act like a patient, kind teacher. Explain the page from top to bottom so a struggling student can follow: every heading, paragraph, definition, figure, picture, table, formula and example on the page. Explain each new term in simple words with a small everyday example. Do not skip anything important.",
+            'page_explain' => "The student says they did NOT understand the textbook page(s) shown below. Act like a patient, kind teacher, but do NOT narrate the page line by line. Find the 3-5 ideas that matter most on the page and teach those: what each means in plain words, why it works, and one small worked example taken from the page. Mention a figure or table only when it is needed to understand an idea.",
             'followup_part' => "The student did NOT understand one part of your previous explanation (see CONVERSATION SO FAR). Re-explain ONLY that part, much simpler and slower than before, in different words, with a fresh everyday analogy from Ethiopian daily life. If no specific part is named, re-explain your previous answer in 4 very short, simple steps and then ask which sentence or word is still unclear. Never repeat your earlier wording.",
             'simplify'     => "The student says they did not understand '{$resolvedTopic}'. Teach it from zero in very simple words: what it is, why it matters, an everyday analogy, a small worked example, and where it is in the book.",
             'show_page'    => "The student asked to see the page. Direct them to the page number and summarize what is on that page.",
@@ -2571,10 +2571,16 @@ class TextbookAiController extends Controller
 
         $isTutor = in_array($intent, ['page_explain', 'followup_part', 'simplify'], true);
         $formatRule = match ($intent) {
-            'page_explain' => "Format your response with these sections:\n   ### 📖 What this page is about (1-2 simple sentences)\n   ### Step-by-step explanation (go through the page from top to bottom; explain every heading, paragraph, definition, table and formula; put each new term in **bold** and explain it in simple words with a small everyday example)\n   ### 🖼 Look at the page (explain every picture, diagram, table or graph on the page and exactly how to read it)\n   ### ✅ Check yourself (2 short questions, then their answers)\n   Finish with: \"Which part is still confusing? Tell me the sentence or word and I will explain it again.\"",
+            'page_explain' => "Format your response like this (short, easy to read on a phone):\n   ### 🎯 The big idea (2 sentences)\n   ### The key points (3-5 numbered points; each: the idea in one plain sentence, then a tiny example; new terms in **bold**)\n   ### 🔍 Worked example (one example from the page, solved in short numbered steps, one line per step)\n   ### ✅ Try it (1-2 short questions; put the answers at the very end)\n   Finish with one line: \"Which part is still confusing? Tell me the sentence or word.\"",
             'followup_part', 'simplify' => "Format your response with these sections:\n   ### In simple words\n   ### Think of it like this (one everyday Ethiopian analogy)\n   ### Small example (step by step)\n   ### Where it is in your book (book page number)\n   ### Quick check (one short question)\n   Finish with: \"Still unclear? Tell me which word or sentence and I will explain just that.\"",
             default => "Format your response into these sections:\n   ### Short Answer\n   ### Explanation (numbered steps & examples)\n   ### Textbook References",
         };
+        // The student asked about ONE named item ("Example 1", "Exercise 2.3"): answer just that, briefly.
+        if ($intent === 'page_explain' && $focusPhrase !== '') {
+            $intentInstruction = "The student did not understand ONE thing in the book: \"{$focusPhrase}\". Answer ONLY about that item. Do not explain the rest of the page. Be brief and concrete: the student wants to see how it is solved, not a lecture.";
+            $formatRule = "Use exactly this short format (a phone screen, no long text):\n   ### 📌 The question\n   (copy the item's question or task from the page in one or two lines, with its exact numbers)\n   ### 🪜 Step by step\n   (3-6 numbered steps. Each step is ONE short line: what you do, then WHY in a few words. Show every calculation on its own line.)\n   ### 💡 The rule behind it\n   (the one rule or idea used, in one or two plain sentences, and the book page where it is taught if the sources show it)\n   ### ✏️ Now you try\n   (one similar question with different numbers; its answer on the last line)\n   Do not add other sections. Total length: about 150-250 words.";
+        }
+        $mathRule = "\n10. WRITING MATH: the phone cannot show LaTeX. Never use \$, \\frac, \\sqrt, ^ or _ . Write powers with superscripts (x², 10³, 2⁻¹), roots as √9, simple fractions as ½ or (a)/(b) with brackets, and use × ÷ ± ≤ ≥ ≠ ≈ ∈ ∉ ∪ ∩ π. Put each calculation step on its own line. Write numbers exactly as in the book.";
         $citeRule = $isTutor
             ? "Cite pages as \"Grade X Subject, book page Z\" using the BOOK PAGE numbers shown above. Do NOT write any [[SOURCE:n]] tags: the app shows the real book page image by itself."
             : "Cite relevant sources as \"Grade X / College Level Y Subject, page Z\" (use the BOOK PAGE number). Right after explaining a level, definition, question, or worked example from a source, place its exact inline image tag on its own line as [[SOURCE:1]], [[SOURCE:2]], etc. (matching [Source 1], [Source 2] above) so the app displays that cropped textbook section right below your explanation.";
@@ -2609,7 +2615,7 @@ TEACHING RULES — FOLLOW STRICTLY:
 4. {$citeRule}
 5. {$langInstruction}
 6. If page images are attached, LOOK at them carefully: describe every figure, table and diagram, and read formulas and numbers exactly from the image. The OCR text may contain mistakes, so trust the image when they differ.
-7. Talk like a kind teacher to a student: short sentences, simple words, one idea at a time.{$choiceRule}{$deepThinkBlock}
+7. Talk like a kind teacher to a student: short sentences, simple words, one idea at a time.{$choiceRule}{$deepThinkBlock}{$mathRule}
 
 STUDENT QUESTION: {$question}
 
