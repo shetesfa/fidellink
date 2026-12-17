@@ -1,0 +1,57 @@
+name: Load next books v2
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/books2b.yml'
+permissions:
+  contents: write
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Install tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+      - name: Download, render and ingest books
+        run: |
+          mkdir -p /tmp/pdf
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+          dl() {
+            url=$1; out=$2; want=$3
+            for i in 1 2 3; do
+              curl -sL -A "$UA" -o "$out" "$url"
+              pages=$(pdfinfo "$out" 2>/dev/null | awk '/^Pages/{print $2}')
+              echo "download $out attempt $i pages=${pages:-none} size=$(stat -c%s "$out" 2>/dev/null)"
+              if [ "$pages" = "$want" ]; then return 0; fi
+              sleep 5
+            done
+            echo "WARN: $out pages=$pages want=$want"
+            [ "${pages:-0}" -gt 50 ]
+          }
+          load() {
+            grade=$1; subject=$2; pdf=$3
+            dir="textbook_ai/data/page_images/grade_${grade}/$(echo "$subject" | tr ' ' '_')"
+            echo "== G$grade $subject $(pdfinfo $pdf | grep Pages)"
+            mkdir -p "$dir"
+            pdftoppm -jpeg -r 120 -jpegopt quality=85 "$pdf" /tmp/pdf/out
+            for f in /tmp/pdf/out-*.jpg; do
+              n=$(basename "$f" | sed 's/out-0*\([0-9]*\)\.jpg/\1/')
+              mv "$f" "$dir/$(printf 'p%04d.jpg' $n)"
+            done
+            ls "$dir" | wc -l
+            python3 textbook_ai/scripts/ingest_book.py "$grade" "$subject" "$pdf" textbook_ai/data/textbooks.db
+          }
+          dl "https://d1yei2z3i6k35z.cloudfront.net/9445643/67a54cc2d513f_grade10-english_fetena_net_57cc.pdf" /tmp/pdf/g10english.pdf 326 && load 10 "English" /tmp/pdf/g10english.pdf || echo "SKIP English"
+          dl "https://content.temari.et/textbooks/ea419ad2/Grade-10-Biology_Student-Textbook_English.pdf" /tmp/pdf/g10biology.pdf 177 && load 10 "Biology" /tmp/pdf/g10biology.pdf || echo "SKIP Biology"
+          dl "https://content.temari.et/textbooks/b4ad235a/Grade-1-Mathematics_Student-Textbook_Amharic.pdf" /tmp/pdf/g1math.pdf 148 && load 1 "Mathematics" /tmp/pdf/g1math.pdf || echo "SKIP G1 Math"
+          dl "https://thewin11os.netlify.app/dblearn/tb/GRADE%206%20%E1%8C%8D%E1%89%A5%E1%88%A8%20%E1%8C%8C%E1%89%A5.pdf" /tmp/pdf/g6citizenship.pdf 89 && load 6 "Citizenship" /tmp/pdf/g6citizenship.pdf || echo "SKIP G6 Citizenship"
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add textbook_ai/data/page_images textbook_ai/data/textbooks.db
+          git commit -m "data: Grade 10 English + Biology, Grade 1 Mathematics, Grade 6 Citizenship (text + page images)" || echo "nothing to commit"
+          git push
