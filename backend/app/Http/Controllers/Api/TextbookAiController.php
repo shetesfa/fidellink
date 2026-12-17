@@ -562,6 +562,11 @@ class TextbookAiController extends Controller
             // Serve the bytes through this host instead of redirecting: students
             // whose network reaches the API fine often time out on
             // raw.githubusercontent.com, which showed as "image not found".
+            // The browser already holds this proxied image: answer 304 without fetching it again.
+            $proxyEtag = '"' . md5($cdnPath) . '"';
+            if ($request->headers->get('If-None-Match') === $proxyEtag) {
+                return response('', 304, ['ETag' => $proxyEtag, 'Cache-Control' => 'public, max-age=604800']);
+            }
             try {
                 $img = \Illuminate\Support\Facades\Http::timeout(15)
                     ->get("https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/page_images/{$cdnPath}");
@@ -569,7 +574,7 @@ class TextbookAiController extends Controller
                     return response($img->body(), 200, [
                         'Content-Type'  => 'image/jpeg',
                         'Cache-Control' => 'public, max-age=604800',
-                        'ETag'          => '"' . md5($cdnPath) . '"',
+                        'ETag'          => $proxyEtag,
                     ]);
                 }
             } catch (\Throwable $e) {

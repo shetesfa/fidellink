@@ -54,7 +54,7 @@ class ChatService
             }
         }
 
-        broadcast(new MessageSent($message))->toOthers();
+        \App\Support\SafeBroadcast::send(new MessageSent($message));
 
         return $message->fresh(['sender', 'replyTo', 'files']);
     }

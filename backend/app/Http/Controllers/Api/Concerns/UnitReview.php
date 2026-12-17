@@ -30,6 +30,11 @@ trait UnitReview
         'ሰባት' => 7, 'ስምንት' => 8, 'ዘጠኝ' => 9, 'አሥር' => 10, 'አስር' => 10,
     ];
 
+    private const UNIT_EN_NUMBERS = [
+        'one' => 1, 'two' => 2, 'three' => 3, 'four' => 4, 'five' => 5, 'six' => 6, 'seven' => 7, 'eight' => 8,
+        'nine' => 9, 'ten' => 10, 'eleven' => 11, 'twelve' => 12, 'thirteen' => 13, 'fourteen' => 14, 'fifteen' => 15,
+    ];
+
     // ─────────────────────────────────────────────────────────────────────────
     //  POST /api/ai/textbook/unit/outline
     // ─────────────────────────────────────────────────────────────────────────
@@ -215,7 +220,8 @@ trait UnitReview
             return null;
         }
 
-        $stmt = $db->prepare('SELECT page_number, SUBSTR(content, 1, 400) AS head FROM textbook_pages WHERE grade = ? AND subject = ? AND page_number > 8 ORDER BY page_number');
+        // Every page is looked at (a unit can start on page 7), but table-of-contents pages are recognised and kept apart.
+        $stmt = $db->prepare('SELECT page_number, SUBSTR(content, 1, 1500) AS head FROM textbook_pages WHERE grade = ? AND subject = ? ORDER BY page_number');
         $stmt->execute([$grade, $book]);
         $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         if (!$rows) {
@@ -224,24 +230,33 @@ trait UnitReview
 
         $starts = [];   // unit number => first page
         $titles = [];   // unit number => title line
+        $tocPages = [];
         $last = 0;
         foreach ($rows as $row) {
-            $n = $this->unitNumberAtTop((string) $row['head'], $title);
+            $head = (string) $row['head'];
+            if ($this->unitLooksLikeContents($head)) {
+                $tocPages[] = (int) $row['page_number'];
+                continue;
+            }
+            $n = $this->unitNumberAtTop($head, $title);
             if ($n !== null && $n > $last && !isset($starts[$n]) && $n <= $last + 3) {
                 $starts[$n] = (int) $row['page_number'];
                 $titles[$n] = $title;
                 $last = $n;
             }
         }
+
+        $lastBookPage = (int) end($rows)['page_number'];
+        $starts = $this->unitApplyContents($db, (int) $grade, (string) $book, $starts, $tocPages, $lastBookPage);
+
         if (!isset($starts[$unit])) {
             return null;
         }
 
         $first = $starts[$unit];
-        $lastBookPage = (int) end($rows)['page_number'];
         $next = null;
         foreach ($starts as $n => $page) {
-            if ($n > $unit) { $next = $page; break; }
+            if ($n > $unit && $page > $first) { $next = $page; break; }
         }
         $end = $next !== null ? $next - 1 : $lastBookPage;
         $capped = false;
@@ -253,19 +268,153 @@ trait UnitReview
         return ['grade' => $grade, 'subject' => $book, 'unit' => $unit, 'first' => $first, 'last' => $end, 'title' => $titles[$unit] ?? '', 'capped' => $capped];
     }
 
-    /** The unit number if the TOP of a page announces a unit ("UNIT 3", "Chapter 3", "ምዕራፍ ሦስት"). */
+    /** A unit number from digits, an Amharic word or an English word ("3", "ሦስት", "THREE"). */
+    private function unitNumberFromToken(string $token): ?int
+    {
+        if (ctype_digit($token)) {
+            return (int) $token;
+        }
+
+        return self::UNIT_AM_NUMBERS[$token] ?? self::UNIT_EN_NUMBERS[mb_strtolower($token)] ?? null;
+    }
+
+    private function unitNumberPattern(): string
+    {
+        return '\d{1,2}|(?i:' . implode('|', array_keys(self::UNIT_EN_NUMBERS)) . ')|' . implode('|', array_keys(self::UNIT_AM_NUMBERS));
+    }
+
+    /** The unit number if the TOP of a page announces a unit ("UNIT 3", "UNIT THREE", "Chapter 3", "ምዕራፍ ሦስት"). */
     private function unitNumberAtTop(string $head, ?string &$title = null): ?int
     {
         $title = null;
-        $words = implode('|', array_keys(self::UNIT_AM_NUMBERS));
         $top = mb_substr($head, 0, 300);
-        if (preg_match('/(?:^|\n)[\s\W_]{0,6}((?:UNIT|Unit|CHAPTER|Chapter|ምዕራፍ)\s*(\d{1,2}|' . $words . ')\b[^\n]{0,80})/u', $top, $m)) {
+        $num = $this->unitNumberPattern();
+        if (preg_match('/(?:^|\n)[\s\W_]{0,6}((?:UNIT|Unit|CHAPTER|Chapter|ምዕራፍ)\s*(' . $num . ')\b[^\n]{0,80})/u', $top, $m)) {
+            $n = $this->unitNumberFromToken($m[2]);
+            if ($n !== null) {
+                $title = trim(preg_replace('/\s+/u', ' ', $m[1]));
+
+                return $n;
+            }
+        }
+        // A running title such as "Mathematics:Grade7 Chapter1 Unit Basic Concepts of Sets Learning Outcomes".
+        if (preg_match('/(Chapter\s*(\d{1,2})\s+Unit\b[^\n]{0,80})/i', mb_substr($head, 0, 200), $m)) {
             $title = trim(preg_replace('/\s+/u', ' ', $m[1]));
 
-            return ctype_digit($m[2]) ? (int) $m[2] : (self::UNIT_AM_NUMBERS[$m[2]] ?? null);
+            return (int) $m[2];
         }
 
         return null;
+    }
+
+    /** A page that lists several units (or whose unit line ends in a page number) is a table of contents, not a unit start. */
+    private function unitLooksLikeContents(string $head): bool
+    {
+        $num = $this->unitNumberPattern();
+        $found = [];
+        if (preg_match_all('/(?:^|\n)[\s\W_]{0,6}(?:UNIT|Unit|CHAPTER|Chapter|ምዕራፍ)\s*(' . $num . ')\b/u', $head, $m)) {
+            foreach ($m[1] as $token) {
+                $n = $this->unitNumberFromToken($token);
+                if ($n !== null) {
+                    $found[$n] = true;
+                }
+            }
+        }
+        if (count($found) >= 2) {
+            return true;
+        }
+        // One unit line that ends with a page number: "ምዕራፍ አንድ ጓደኝነት 1", "Unit 1 Numbers .... 1".
+        if (preg_match('/(?:^|\n)[\s\W_]{0,6}(?:UNIT|Unit|CHAPTER|Chapter|ምዕራፍ)\s*(?:' . $num . ')\b([^\n]{0,80})/u', mb_substr($head, 0, 300), $m)
+            && preg_match('/(?:\.{2,}|[\s·…]{2,}|\s)\d{1,3}\s*$/u', rtrim($m[1]))) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Fix and complete the unit starts with the book's table of contents:
+     *  - a unit whose title page was not recognised is placed from its printed page in the contents;
+     *  - a title page that is far away from where the contents put the unit is replaced.
+     * printed page -> scan page uses an offset taken from units that WERE found (or the known book offset map).
+     */
+    private function unitApplyContents(\PDO $db, int $grade, string $book, array $starts, array $tocPages, int $lastBookPage): array
+    {
+        if (!$tocPages) {
+            return $starts;
+        }
+
+        $toc = [];  // unit => printed page
+        $num = $this->unitNumberPattern();
+        $stmt = $db->prepare('SELECT content FROM textbook_pages WHERE grade = ? AND subject = ? AND page_number = ?');
+        foreach (array_slice($tocPages, 0, 8) as $pn) {
+            $stmt->execute([$grade, $book, $pn]);
+            $content = (string) $stmt->fetchColumn();
+            if (preg_match_all('/(?:^|\n)[\s\W_]{0,6}(?:UNIT|Unit|CHAPTER|Chapter|ምዕራፍ)\s*(' . $num . ')\b[^\n]*?[\s.·…_-]+(\d{1,3})[ \t]*(?=\n|$)/u', $content, $mm, PREG_SET_ORDER)) {
+                foreach ($mm as $m) {
+                    $n = $this->unitNumberFromToken($m[1]);
+                    if ($n !== null && !isset($toc[$n])) {
+                        $toc[$n] = (int) $m[2];
+                    }
+                }
+            }
+        }
+        // Printed pages must rise with the unit number, otherwise the line was misread.
+        ksort($toc);
+        $clean = [];
+        $prev = 0;
+        foreach ($toc as $n => $printed) {
+            if ($printed > $prev) { $clean[$n] = $printed; $prev = $printed; }
+        }
+        $toc = $clean;
+        if (count($toc) < 2) {
+            return $starts;
+        }
+
+        // printed -> scan page offset: the value most found units agree on (plausible front matter: 0..30 pages).
+        $votes = [];
+        foreach ($starts as $n => $page) {
+            if (isset($toc[$n])) {
+                $off = $page - $toc[$n];
+                if ($off >= 0 && $off <= 30) {
+                    $votes[$off] = ($votes[$off] ?? 0) + 1;
+                }
+            }
+        }
+        $offset = null;
+        if ($votes) {
+            uksort($votes, fn ($a, $b) => ($votes[$b] <=> $votes[$a]) ?: ($a <=> $b));
+            $offset = array_key_first($votes);
+        } else {
+            $printed = $this->printedByOffset($grade, $book, 60);
+            if ($printed !== null && 60 - $printed >= 0) {
+                $offset = 60 - $printed;
+            }
+        }
+        if ($offset === null) {
+            return $starts;
+        }
+
+        ksort($toc);
+        foreach ($toc as $n => $printed) {
+            $page = $printed + $offset;
+            if ($page < 1 || $page > $lastBookPage) {
+                continue;
+            }
+            if (isset($starts[$n]) && abs($starts[$n] - $page) <= 3) {
+                continue; // the title page and the contents agree
+            }
+            // Never break the order: this unit must sit after the one before it and before the one after it.
+            $before = array_filter($starts, fn ($p, $k) => $k < $n, ARRAY_FILTER_USE_BOTH);
+            $after = array_filter($starts, fn ($p, $k) => $k > $n, ARRAY_FILTER_USE_BOTH);
+            if (($before && $page <= max($before)) || ($after && $page >= min($after))) {
+                continue;
+            }
+            $starts[$n] = $page;
+        }
+        ksort($starts);
+
+        return $starts;
     }
 
     /** The unit cut into parts of UNIT_PART_PAGES pages, with the examples and exercises found on each. */

@@ -159,10 +159,25 @@ class TextbookEndpointsTest extends TestCase
 
         $this->get('/api/ai/textbook/page-image/9/Biology/3', ['If-None-Match' => $etag])->assertStatus(304);
 
-        // Missing local image: still redirects to the repository copy, and the redirect is cacheable.
-        $miss = $this->get('/api/ai/textbook/page-image/9/Biology/4');
-        $miss->assertRedirect();
-        $this->assertStringContainsString('max-age=86400', $miss->headers->get('Cache-Control'));
+        // Missing local image that exists in the repository: the API host proxies the bytes (some networks cannot reach GitHub),
+        // with an ETag, a long cache time and 304 on a repeat.
+        \Illuminate\Support\Facades\Cache::flush();
+        $repoHas = true;
+        \Illuminate\Support\Facades\Http::fake([
+            'raw.githubusercontent.com/*' => function () use (&$repoHas) {
+                return \Illuminate\Support\Facades\Http::response($repoHas ? 'remote-jpeg' : '', $repoHas ? 200 : 404);
+            },
+        ]);
+        $proxied = $this->get('/api/ai/textbook/page-image/9/Biology/4');
+        $proxied->assertOk();
+        $this->assertSame('remote-jpeg', $proxied->getContent());
+        $this->assertStringContainsString('max-age=604800', $proxied->headers->get('Cache-Control'));
+        $this->get('/api/ai/textbook/page-image/9/Biology/4', ['If-None-Match' => $proxied->headers->get('ETag')])->assertStatus(304);
+
+        // A page whose image is not in the repository: honest 404 JSON, never a redirect to a missing file.
+        \Illuminate\Support\Facades\Cache::flush();
+        $repoHas = false;
+        $this->get('/api/ai/textbook/page-image/9/Biology/5')->assertStatus(404)->assertJson(['success' => false]);
 
         @unlink($dir . '/grade_9/Biology/p0003.jpg');
     }
