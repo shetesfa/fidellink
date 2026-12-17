@@ -476,6 +476,35 @@ class TextbookAiController extends Controller
         ]);
     }
 
+    /** True when the page image really exists (local file or the GitHub raw copy). Cached per page. */
+    private function pageImageExists(int $grade, string $subject, int $page): bool
+    {
+        $subjectDir = str_replace([' ', '&'], ['_', 'and'], $subject);
+        $padPage = str_pad($page, 4, '0', STR_PAD_LEFT);
+        if (file_exists($this->imagesBasePath . "/grade_{$grade}/{$subjectDir}/p{$padPage}.jpg")) {
+            return true;
+        }
+        return $this->remotePageImageExists("grade_{$grade}/{$subjectDir}/p{$padPage}.jpg");
+    }
+
+    private function remotePageImageExists(string $cdnPath): bool
+    {
+        $key = 'pageimg:' . md5($cdnPath);
+        $cached = \Illuminate\Support\Facades\Cache::get($key);
+        if ($cached !== null) return (bool) $cached;
+        try {
+            $status = \Illuminate\Support\Facades\Http::timeout(4)
+                ->head("https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/page_images/{$cdnPath}")
+                ->status();
+            $exists = $status === 200;
+            \Illuminate\Support\Facades\Cache::put($key, $exists, now()->addDays(7));
+            return $exists;
+        } catch (\Throwable $e) {
+            // GitHub unreachable: do not hide images because of a network blip.
+            return true;
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     //  GET /api/ai/textbook/page-image/{grade}/{subject}/{page}
     // ─────────────────────────────────────────────────────────────────────────
@@ -536,6 +565,12 @@ class TextbookAiController extends Controller
             // Redirect to the raw file so the app still shows the exact
             // book page (zoom works on the loaded image).
             $cdnPath = $dbImagePath ?? "grade_{$grade}/{$subjectDir}/p{$padPage}.jpg";
+            // Some indexed books have no uploaded page images yet (e.g. Grade 11
+            // Economics/Geography/History/IT): answer 404 instead of redirecting
+            // to a missing file, so the app shows its text fallback, not a broken image.
+            if (!$this->remotePageImageExists($cdnPath)) {
+                return response()->json(['success' => false, 'message' => 'Page image not available yet.'], 404);
+            }
             // The redirect itself may be cached, so a page is looked up once per day per device, not on every view.
             return redirect("https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/page_images/{$cdnPath}")
                 ->header('Cache-Control', 'public, max-age=86400');
@@ -2670,7 +2705,7 @@ PROMPT;
                 'crop_bottom'         => $cropBottom,
                 'crop_confident'      => $confident,
                 'show_full'           => $forceFull,
-                'has_image'           => true,
+                'has_image'           => $this->pageImageExists((int) $p['grade'], (string) $p['subject'], (int) $p['page_number']),
                 'image_url'           => url('/api/ai/textbook/page-image/' . $p['grade'] . '/' . rawurlencode((string) $p['subject']) . '/' . $p['page_number']),
             ];
         }
