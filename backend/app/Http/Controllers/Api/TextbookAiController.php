@@ -546,7 +546,6 @@ class TextbookAiController extends Controller
 
         // 3. (Removed) folder search fallback: it served another subject's page
         // when the requested subject had no image for that page number.
-        }
 
         if (!$resolvedPath || !file_exists($resolvedPath)) {
             // Hosted deployment (Render): the page images (1.75 GB) are not
