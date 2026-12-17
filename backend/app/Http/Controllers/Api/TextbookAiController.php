@@ -544,19 +544,8 @@ class TextbookAiController extends Controller
             }
         }
 
-        // 3. Folder search fallback
-        if (!$resolvedPath) {
-            $gradeFolder = $this->imagesBasePath . "/grade_{$grade}";
-            if (file_exists($gradeFolder)) {
-                $dirs = glob($gradeFolder . '/*', GLOB_ONLYDIR);
-                foreach ($dirs as $dir) {
-                    $testFile = $dir . "/p{$padPage}.jpg";
-                    if (file_exists($testFile)) {
-                        $resolvedPath = $testFile;
-                        break;
-                    }
-                }
-            }
+        // 3. (Removed) folder search fallback: it served another subject's page
+        // when the requested subject had no image for that page number.
         }
 
         if (!$resolvedPath || !file_exists($resolvedPath)) {
@@ -571,7 +560,22 @@ class TextbookAiController extends Controller
             if (!$this->remotePageImageExists($cdnPath)) {
                 return response()->json(['success' => false, 'message' => 'Page image not available yet.'], 404);
             }
-            // The redirect itself may be cached, so a page is looked up once per day per device, not on every view.
+            // Serve the bytes through this host instead of redirecting: students
+            // whose network reaches the API fine often time out on
+            // raw.githubusercontent.com, which showed as "image not found".
+            try {
+                $img = \Illuminate\Support\Facades\Http::timeout(15)
+                    ->get("https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/page_images/{$cdnPath}");
+                if ($img->successful()) {
+                    return response($img->body(), 200, [
+                        'Content-Type'  => 'image/jpeg',
+                        'Cache-Control' => 'public, max-age=604800',
+                        'ETag'          => '"' . md5($cdnPath) . '"',
+                    ]);
+                }
+            } catch (\Throwable $e) {
+                // fall through to the redirect below
+            }
             return redirect("https://raw.githubusercontent.com/shetesfa/fidellink/main/textbook_ai/data/page_images/{$cdnPath}")
                 ->header('Cache-Control', 'public, max-age=86400');
         }

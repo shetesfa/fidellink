@@ -1475,20 +1475,44 @@ class _PageImageViewerState extends State<_PageImageViewer> {
     if (_stream == null) _resolveImage();
   }
 
+  int _attempt = 0;
+
   void _resolveImage() {
-    final stream = NetworkImage(widget.imageUrl).resolve(createLocalImageConfiguration(context));
+    // Slow networks often fail the first load; retry a few times with a
+    // cache-busting URL before giving up.
+    final url = _attempt == 0
+        ? widget.imageUrl
+        : '${widget.imageUrl}${widget.imageUrl.contains('?') ? '&' : '?'}r=$_attempt';
+    final stream = NetworkImage(url).resolve(createLocalImageConfiguration(context));
     final listener = ImageStreamListener(
       (info, _) {
         if (!mounted) return;
         setState(() => _imgSize = Size(info.image.width.toDouble(), info.image.height.toDouble()));
       },
       onError: (e, st) {
-        if (mounted) setState(() => _failed = true);
+        if (!mounted) return;
+        if (_attempt < 3) {
+          _attempt++;
+          Future.delayed(const Duration(seconds: 2), () {
+            if (mounted) _resolveImage();
+          });
+        } else {
+          setState(() => _failed = true);
+        }
       },
     );
     stream.addListener(listener);
     _stream = stream;
     _listener = listener;
+  }
+
+  void _retry() {
+    setState(() {
+      _failed = false;
+      _attempt = 0;
+      _imgSize = null;
+    });
+    _resolveImage();
   }
 
   @override
@@ -1555,8 +1579,19 @@ class _PageImageViewerState extends State<_PageImageViewer> {
   @override
   Widget build(BuildContext context) {
     if (_failed) {
-      return const Center(
-        child: Text('Page image not available.', style: TextStyle(color: _text2)),
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Page image could not load.', style: TextStyle(color: _text2)),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _retry,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Try again'),
+            ),
+          ],
+        ),
       );
     }
     if (_imgSize == null) {
