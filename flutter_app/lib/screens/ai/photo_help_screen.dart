@@ -39,6 +39,133 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
   bool _loading = false;
   bool _allowPop = false;
 
+  // Exam track: Ministry 5-6, Ministry 7-8 or Matric 9-12.
+  static const _trackNames = {
+    'ministry_6': 'ሚኒስትሪ 5–6ኛ ክፍል',
+    'ministry_8': 'ሚኒስትሪ 7–8ኛ ክፍል',
+    'matric': 'ማትሪክ 9–12ኛ ክፍል',
+  };
+  String? _track;
+  Map<String, dynamic>? _examMatch; // the same question in a past exam, if there is one
+  bool _pagesBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTrack();
+  }
+
+  Future<void> _loadTrack() async {
+    final res = await _api.safeCall(() => _api.dio.get('/exam-tracks/me'));
+    if (!mounted || !res.success) return;
+    final track = res.data?['data']?['track'];
+    if (track is Map && track['key'] is String) {
+      setState(() => _track = track['key'] as String);
+    }
+  }
+
+  Future<void> _chooseTrack(String? key) async {
+    if (key == null) return;
+    setState(() => _track = key);
+    await _api.safeCall(() => _api.dio.post('/exam-tracks/join', data: {'track': key}));
+  }
+
+  // Looks the question up in the real past exams (no AI, official answer key).
+  Future<void> _loadExamMatch() async {
+    if (_track == null || _question.trim().length < 8) return;
+    final res = await _api.safeCall(() => _api.dio.post('/ai/textbook/exam-match',
+        data: {'question': _question, 'track': _track, 'language': 'am'}));
+    if (!mounted || !res.success) return;
+    final matches = res.data?['data']?['matches'];
+    setState(() {
+      _examMatch = (matches is List && matches.isNotEmpty)
+          ? Map<String, dynamic>.from(matches.first as Map)
+          : null;
+    });
+  }
+
+  // Up to 20 book pages from every grade of the track, grouped by grade.
+  Future<void> _showTrackPages() async {
+    if (_track == null || _question.trim().isEmpty) return;
+    setState(() => _pagesBusy = true);
+    final res = await _api.safeCall(() => _api.dio.post('/ai/textbook/track-pages',
+        data: {'question': _question, 'track': _track, 'subject': _subject, 'limit': 20}));
+    if (!mounted) return;
+    setState(() => _pagesBusy = false);
+    final groups = res.data?['data']?['by_grade'];
+    if (!res.success || groups is! List) {
+      setState(() => _error = res.message.isNotEmpty ? res.message : 'ገጾቹን ማግኘት አልተቻለም።');
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.8,
+        builder: (_, controller) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text('ተዛማጅ ገጾች — ${_trackNames[_track] ?? ''}',
+                style: Theme.of(context).textTheme.titleMedium),
+            for (final g in groups)
+              if ((g['pages'] as List).isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 14, bottom: 4),
+                  child: Text('${g['grade']}ኛ ክፍል', style: Theme.of(context).textTheme.titleSmall),
+                ),
+                for (final raw in (g['pages'] as List))
+                  Builder(builder: (_) {
+                    final p = Map<String, dynamic>.from(raw as Map);
+                    final printed = p['printed_page_number'];
+                    return ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.menu_book),
+                      title: Text('${p['subject']}${printed != null ? ' · ገፅ $printed' : ''}'),
+                      subtitle: Text(p['snippet']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis),
+                      onTap: () => _openPage(p),
+                    );
+                  }),
+              ],
+            if (groups.every((g) => (g['pages'] as List).isEmpty))
+              const Padding(padding: EdgeInsets.only(top: 16), child: Text('ተዛማጅ ገጽ አልተገኘም።')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _examMatchCard() {
+    final m = _examMatch!;
+    final real = m['exam_type'] == 'real';
+    final answer = m['answer'];
+    // The official answer is kept back until the student has climbed to the last step.
+    final reveal = _steps.length >= 4 && answer is Map;
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      color: Theme.of(context).colorScheme.tertiaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('🎯 ይህ ጥያቄ በቀድሞ ፈተና ላይ ነበር', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 4),
+          Text('${m['grade']}ኛ ክፍል ${m['subject']} · ${m['year_ec']} ዓ.ም · ጥያቄ ${m['question_number']} · '
+              '${real ? 'እውነተኛ ፈተና' : 'ሞዴል ፈተና'} · ${m['similarity']}% ተመሳሳይ'),
+          const SizedBox(height: 6),
+          if (reveal) ...[
+            Text('የመልስ ቁልፍ፦ ${answer['letter']}. ${answer['text']}',
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            if ((m['explanation'] ?? '').toString().isNotEmpty) Text(m['explanation'].toString()),
+          ] else
+            Text(answer is Map
+                ? 'የመልስ ቁልፉ ከሙሉ መፍትሄ ደረጃ በኋላ ይታያል — መጀመሪያ ራስህ ሞክር።'
+                : 'ለዚህ ጥያቄ የመልስ ቁልፍ የለም።'),
+        ]),
+      ),
+    );
+  }
+
   // Work worth keeping: a live session with steps, or a multi-question list.
   bool get _hasWork =>
       _sessionId != null && (_steps.isNotEmpty || _questions.length > 1);
@@ -118,6 +245,7 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
       _questions.clear();
       _chosen = -1;
       _attempt.clear();
+      _examMatch = null;
     });
 
     final form = FormData.fromMap({
@@ -157,6 +285,7 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
   Future<void> _send(Future<Response> Function() call) async {
     final res = await _api.safeCall(call);
     if (!mounted) return;
+    var firstStep = false;
     setState(() {
       _loading = false;
       final data = res.data;
@@ -172,11 +301,16 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
         // needs_choice: the photo has several questions; wait for the student to pick one.
         if (data['needs_choice'] != true) {
           _steps.add(data);
+          firstStep = _steps.length == 1;
         }
       } else {
         _error = res.message.isNotEmpty ? res.message : 'አልተሳካም። እንደገና ሞክር።';
       }
     });
+    if (firstStep) {
+      setState(() => _examMatch = null);
+      _loadExamMatch();
+    }
   }
 
   void _openPage(Map<String, dynamic> page) {
@@ -267,6 +401,15 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
               ),
             ),
           ]),
+          DropdownButton<String>(
+            isExpanded: true,
+            value: _track,
+            hint: const Text('የፈተና መንገድ ምረጥ (አማራጭ)'),
+            items: [
+              for (final e in _trackNames.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: _loading ? null : _chooseTrack,
+          ),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton.icon(
@@ -304,6 +447,18 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 16),
               child: Text('የተነበበው ጥያቄ፦\n$_question'),
+            ),
+          if (_examMatch != null && _steps.isNotEmpty) _examMatchCard(),
+          if (_track != null && _steps.isNotEmpty && !_loading)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: OutlinedButton.icon(
+                onPressed: _pagesBusy ? null : _showTrackPages,
+                icon: _pagesBusy
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.collections_bookmark),
+                label: const Text('ተጨማሪ ገጾች ከሁሉም ክፍሎች'),
+              ),
             ),
           for (var i = 0; i < _steps.length; i++) _stepCard(i),
           if (_error != null)

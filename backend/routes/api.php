@@ -45,6 +45,12 @@ Route::prefix('ai/textbook')->group(function () {
     Route::post('/photo/next', [TextbookAiController::class, 'photoNext'])
         ->middleware(['auth:sanctum', 'active.user', 'throttle:20,1,photo-next']);
 
+    // Exam tracks: past-exam match (no AI) and book pages from every grade of the track.
+    Route::post('/exam-match', [\App\Http\Controllers\Api\ExamTrackController::class, 'examMatch'])
+        ->middleware(['auth:sanctum', 'active.user', 'throttle:20,1,exam-match']);
+    Route::post('/track-pages', [TextbookAiController::class, 'trackPages'])
+        ->middleware(['auth:sanctum', 'active.user', 'throttle:20,1,track-pages']);
+
     // Full-unit review: where the unit is (no AI) and the AI review of one part of it.
     Route::post('/unit/outline', [TextbookAiController::class, 'unitOutline'])
         ->middleware(['auth:sanctum', 'active.user', 'throttle:30,1,unit-outline']);
@@ -291,4 +297,11 @@ Route::middleware(['auth:sanctum', 'active.user'])->group(function () {
     Route::get('/portfolio', [\App\Http\Controllers\Api\PortfolioController::class, 'myPortfolio']);
     Route::get('/portfolio/{userId}/public', [\App\Http\Controllers\Api\PortfolioController::class, 'publicProfile']);
 
+});
+
+// Exam tracks: Ministry 5-6, Ministry 7-8, Matric 9-12.
+Route::get('/exam-tracks', [\App\Http\Controllers\Api\ExamTrackController::class, 'index']);
+Route::middleware(['auth:sanctum', 'active.user'])->group(function () {
+    Route::get('/exam-tracks/me', [\App\Http\Controllers\Api\ExamTrackController::class, 'me']);
+    Route::post('/exam-tracks/join', [\App\Http\Controllers\Api\ExamTrackController::class, 'join']);
 });

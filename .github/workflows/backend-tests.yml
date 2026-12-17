@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - 'backend/**'
+      - 'exam/data/**'
       - '.github/workflows/backend-tests.yml'
   pull_request:
     paths:
       - 'backend/**'
+      - 'exam/data/**'
       - '.github/workflows/backend-tests.yml'
   workflow_dispatch:
 
@@ -25,6 +27,7 @@ jobs:
         with:
           sparse-checkout: |
             backend
+            exam/data
             .gitignore
       - uses: shivammathur/setup-php@v2
         with:
