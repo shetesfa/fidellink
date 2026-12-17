@@ -223,9 +223,53 @@ class TextbookAiController extends Controller
             if (!empty($tutor['phrase'])) {
                 $focusPhrase = $tutor['phrase'];
                 $resolvedTopic .= " — focus on {$tutor['phrase']}";
+                // The named item must actually be on the fetched pages; if it is
+                // not (wrong page given, or it starts later), locate its exact
+                // page inside the unit (or near the given page) and use that.
+                $item = $tutor['item'] ?? null;
+                if ($item !== null) {
+                    $numRx = '/' . preg_quote($item['kind'], '/') . '\s*' . preg_quote($item['num'], '/') . '(?![\d.])/iu';
+                    $present = false;
+                    foreach ($presetPages as $pp) { if (preg_match($numRx, (string) ($pp['content_preview'] ?? ''))) { $present = true; break; } }
+                    if (!$present) {
+                        $g0 = (int) ($grades[0] ?? 0);
+                        $range = null;
+                        if (!empty($tutor['unit'])) $range = $this->unitRangePdf($g0, $subj, (int) $tutor['unit']);
+                        if ($range === null) {
+                            $pdf0 = $this->pdfPageFromPrinted($g0, $subj, (int) $tutor['start']);
+                            $range = [max(1, $pdf0 - 3), $pdf0 + 10];
+                        }
+                        $itemPages = $this->findItemPages($g0, $subj, $item, $range[0], $range[1]);
+                        if (!empty($itemPages)) {
+                            $presetPages = $itemPages;
+                            $resolvedTopic = "{$tutor['phrase']} of {$subj}";
+                        }
+                    }
+                }
             }
             $nextPage = $tutor['end'] + 1;
             $tutorActions = ['I did not understand this part', 'Give an example', 'Quiz me on this page', "Explain page {$nextPage}"];
+        } elseif ($tutor['mode'] === 'item_lookup') {
+            $subj = trim((string) ($subjects[0] ?? ''));
+            if ($subj === '') $subj = $this->inferSubjectFromQuestion($question, $grades);
+            $g0 = (int) ($grades[0] ?? 0);
+            $range = ($subj !== '' && $g0 > 0) ? $this->unitRangePdf($g0, $subj, (int) $tutor['unit']) : null;
+            $itemPages = $range !== null ? $this->findItemPages($g0, $subj, $tutor['item'], $range[0], $range[1]) : [];
+            if (empty($itemPages)) {
+                $msg = $language === 'am'
+                    ? "በ{$g0}ኛ ክፍል {$subj} መጽሐፍ ምዕራፍ {$tutor['unit']} ውስጥ **{$tutor['phrase']}** አላገኘሁም። እባክህ የገጹን ቁጥር ጨምረህ እንደገና ጠይቅ (ለምሳሌ፦ ገፅ 37 {$tutor['phrase']})።"
+                    : "I could not find **{$tutor['phrase']}** in Unit {$tutor['unit']} of the Grade {$g0} {$subj} book. Please add the page number (for example: page 37 {$tutor['phrase']}).";
+                return response()->json([
+                    'success' => true, 'response' => $msg, 'provider' => 'ፊደልሊንክ AI',
+                    'pages' => [], 'grades' => $grades, 'suggested_actions' => [],
+                ]);
+            }
+            $presetPages = $itemPages;
+            $intent = 'page_explain';
+            $forceFull = true;
+            $focusPhrase = $tutor['phrase'];
+            $resolvedTopic = "{$tutor['phrase']} of {$subj} (Unit {$tutor['unit']})";
+            $tutorActions = ['I did not understand this part', 'Give an example', 'Quiz me on this page'];
         } elseif ($tutor['mode'] === 'followup_part') {
             $intent = 'followup_part';
             $focusPhrase = $tutor['phrase'];
@@ -1977,6 +2021,86 @@ class TextbookAiController extends Controller
         return null;
     }
 
+    /** "ምሳሌ 1", "example 2", "መልመጃ 2.1", "exercise 3" => ['kind'=>..., 'num'=>'1', 'label'=>'ምሳሌ 1'] */
+    private function parseItemRef(string $q): ?array
+    {
+        if (preg_match('/(ምሳሌ|መልመጃ|ተግባር|example|exercise|activity)\s*(\d{1,2}(?:\.\d{1,2})?)/iu', $q, $m)) {
+            return ['kind' => mb_strtolower($m[1]), 'num' => $m[2], 'label' => $m[1] . ' ' . $m[2]];
+        }
+        return null;
+    }
+
+    /** "ምዕራፍ 2", "ምዕራፍ ሁለት", "Unit 3", "Chapter 4" => unit number */
+    private function parseUnitRef(string $q): ?int
+    {
+        $amWords = ['አንድ' => 1, 'ሁለት' => 2, 'ሶስት' => 3, 'ሦስት' => 3, 'አራት' => 4, 'አምስት' => 5, 'ስድስት' => 6, 'ሰባት' => 7, 'ስምንት' => 8, 'ዘጠኝ' => 9, 'አስር' => 10, 'አሥር' => 10];
+        if (preg_match('/ምዕራፍ\s*(\d{1,2})/u', $q, $m)) return (int) $m[1];
+        if (preg_match('/ምዕራፍ\s*(' . implode('|', array_keys($amWords)) . ')/u', $q, $m)) return $amWords[$m[1]];
+        if (preg_match('/\b(?:unit|chapter)\s*(\d{1,2})\b/iu', $q, $m)) return (int) $m[1];
+        return null;
+    }
+
+    /** PDF page range [start,end] of a unit, from unit-start markers in page text. */
+    private function unitRangePdf(int $grade, string $subject, int $unitNum): ?array
+    {
+        $db = $this->openDb();
+        if (!$db) return null;
+        $stmt = $db->prepare("SELECT page_number, SUBSTR(content, 1, 1200) AS c FROM textbook_pages WHERE grade = ? AND subject LIKE ? ORDER BY page_number");
+        $stmt->execute([$grade, "%{$subject}%"]);
+        $amWords = [1 => 'አንድ', 2 => 'ሁለት', 3 => 'ሶስት', 4 => 'አራት', 5 => 'አምስት', 6 => 'ስድስት', 7 => 'ሰባት', 8 => 'ስምንት', 9 => 'ዘጠኝ', 10 => 'አስር'];
+        $enWords = [1 => 'ONE', 2 => 'TWO', 3 => 'THREE', 4 => 'FOUR', 5 => 'FIVE', 6 => 'SIX', 7 => 'SEVEN', 8 => 'EIGHT', 9 => 'NINE', 10 => 'TEN', 11 => 'ELEVEN', 12 => 'TWELVE'];
+        $starts = [];
+        $maxPage = 0;
+        while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+            $pn = (int) $row['page_number'];
+            $maxPage = max($maxPage, $pn);
+            $head = (string) $row['c'];
+            foreach ($amWords as $n => $w) {
+                if (isset($starts[$n])) continue;
+                if (preg_match('/ምዕራፍ\s*' . $w . '\b/u', $head) || preg_match('/ምዕራፍ\s*' . $n . '(?!\d)/u', $head)) { $starts[$n] = $pn; break; }
+            }
+            foreach ($enWords as $n => $w) {
+                if (isset($starts[$n])) continue;
+                if (preg_match('/\b(?:UNIT|Unit|CHAPTER|Chapter)\s+' . $w . '\b/', $head) || preg_match('/\b(?:UNIT|Unit|CHAPTER|Chapter)\s+' . $n . '(?!\d)/', $head)) { $starts[$n] = $pn; break; }
+            }
+            // Amharic unit opener page: "የምዕራፉ የመማር" without a number — next unclaimed unit in order.
+            if (mb_strpos($head, 'የምዕራፉ የመማር') !== false) {
+                $next = 1;
+                while (isset($starts[$next])) $next++;
+                if (!in_array($pn, $starts, true)) $starts[$next] = $pn;
+            }
+        }
+        if (!isset($starts[$unitNum])) return null;
+        $start = $starts[$unitNum];
+        $end = $maxPage;
+        foreach ($starts as $n => $s) { if ($s > $start && $s - 1 < $end) $end = $s - 1; }
+        return [$start, $end];
+    }
+
+    /** Find the page whose text contains the item heading, within a PDF range. Returns page row + next page row. */
+    private function findItemPages(int $grade, string $subject, array $item, int $fromPdf, int $toPdf): array
+    {
+        $db = $this->openDb();
+        if (!$db) return [];
+        $kind = $item['kind'];
+        $num = preg_quote($item['num'], '/');
+        $kindAlt = $kind === 'ምሳሌ' ? 'ምሳሌ' : ($kind === 'መልመጃ' ? 'መልመጃ' : ($kind === 'ተግባር' ? 'ተግባር' : '(?:example|exercise|activity)'));
+        $rx = '/' . $kindAlt . '\s*' . $num . '(?![\d.])/iu';
+        $stmt = $db->prepare("SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 4000) AS content_preview, image_path FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number BETWEEN ? AND ? ORDER BY page_number");
+        $stmt->execute([$grade, "%{$subject}%", $fromPdf, $toPdf]);
+        $found = null;
+        while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+            if (preg_match($rx, (string) $row['content_preview'])) { $found = $row; break; }
+        }
+        if (!$found) return [];
+        $pages = [$found];
+        $nx = $db->prepare("SELECT grade, subject, page_number, chapter, SUBSTR(content, 1, 4000) AS content_preview, image_path FROM textbook_pages WHERE grade = ? AND subject LIKE ? AND page_number = ? LIMIT 1");
+        $nx->execute([$grade, "%{$subject}%", (int) $found['page_number'] + 1]);
+        $next = $nx->fetch(\PDO::FETCH_ASSOC);
+        if ($next) $pages[] = $next;
+        return $pages;
+    }
+
     /** "page 12 Biology" typed with the subject chip on All: find the subject in the sentence. */
     private function inferSubjectFromQuestion(string $question, array $grades): string
     {
@@ -2019,15 +2143,21 @@ class TextbookAiController extends Controller
     private function detectTutorMode(string $question, array $history, array $lastPages): array
     {
         $page = $this->parsePageRequest($question);
+        $item = $this->parseItemRef($question);
+        $unit = $this->parseUnitRef($question);
         if ($page !== null) {
             // "ገፅ 37 ምሳሌ 1": the named example/exercise may start on the next
             // printed page, so include it and focus the answer on that item.
             $phrase = '';
-            if (preg_match('/(ምሳሌ|example|exercise|መልመጃ|ተግባር)\s*(\d{1,2})/iu', $question, $em)) {
-                $phrase = $em[1] . ' ' . $em[2];
+            if ($item !== null) {
+                $phrase = $item['label'];
                 $page['end'] = min($page['end'] + 1, $page['start'] + 2);
             }
-            return ['mode' => 'page_explain', 'start' => $page['start'], 'end' => $page['end'], 'phrase' => $phrase];
+            return ['mode' => 'page_explain', 'start' => $page['start'], 'end' => $page['end'], 'phrase' => $phrase, 'unit' => $unit, 'item' => $item];
+        }
+        if ($unit !== null && $item !== null) {
+            // "ምዕራፍ 2 ምሳሌ 1" without a page: find that exact item inside that unit.
+            return ['mode' => 'item_lookup', 'unit' => $unit, 'item' => $item, 'phrase' => $item['label']];
         }
 
         $confused = (bool) preg_match(
