@@ -1680,10 +1680,13 @@ class _PageImageViewerState extends State<_PageImageViewer> {
 
 extension on _AiScreenState {
   MarkdownStyleSheet _aiMarkdownStyle() => MarkdownStyleSheet(
-        p: const TextStyle(color: _text1, fontSize: 14.5, height: 1.65),
+        p: const TextStyle(color: _text1, fontSize: 15.5, height: 1.7),
+        pPadding: const EdgeInsets.only(bottom: 4),
+        h3Padding: const EdgeInsets.only(top: 14, bottom: 4),
+        listIndent: 22,
         h1: const TextStyle(color: _text1, fontSize: 19, fontWeight: FontWeight.bold),
         h2: const TextStyle(color: _purpleL, fontSize: 16.5, fontWeight: FontWeight.bold),
-        h3: const TextStyle(color: _cyan, fontSize: 15, fontWeight: FontWeight.w600),
+        h3: const TextStyle(color: _cyan, fontSize: 16, fontWeight: FontWeight.w700),
         strong: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
         listBullet: const TextStyle(color: _purpleL),
         code: const TextStyle(

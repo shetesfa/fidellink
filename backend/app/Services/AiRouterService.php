@@ -105,7 +105,7 @@ class AiRouterService
 
                     return [
                         'success' => true,
-                        'response' => \App\Support\AmharicClean::strip($response),
+                        'response' => \App\Support\MathText::clean(\App\Support\AmharicClean::strip($response)),
                         'provider' => $provider->display_name,
                     ];
                 }
