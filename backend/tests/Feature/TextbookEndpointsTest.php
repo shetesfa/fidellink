@@ -115,7 +115,7 @@ class TextbookEndpointsTest extends TestCase
             [['role' => 'user', 'content' => '   ']],
             [['content' => 'no role']],
             [['role' => 'user', 'content' => ['a']]],
-            [['role' => 'user', 'content' => str_repeat('a', 8001)]],
+            [['role' => 'user', 'content' => str_repeat('a', 30001)]],
             ['just a string'],
         ] as $bad) {
             $this->postJson('/api/ai/textbook/query', $base + ['history' => $bad])->assertStatus(422);
@@ -126,7 +126,7 @@ class TextbookEndpointsTest extends TestCase
     {
         $r = $this->postJson('/api/ai/textbook/query', [
             'question' => 'x', 'grades' => [9],
-            'history' => [['role' => 'user', 'content' => 'hi'], ['role' => 'assistant', 'content' => str_repeat('a', 8000)]],
+            'history' => [['role' => 'user', 'content' => 'hi'], ['role' => 'assistant', 'content' => str_repeat('a', 30000)]],
         ]);
         $this->assertNotSame(422, $r->status());
     }

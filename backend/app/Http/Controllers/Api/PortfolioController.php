@@ -13,9 +13,20 @@ class PortfolioController extends Controller
         return $this->getPortfolioData($request->user());
     }
 
-    public function publicProfile($userId)
+    public function publicProfile(Request $request, $userId)
     {
         $user = User::findOrFail($userId);
+        $viewer = $request->user();
+
+        // Scores, badges and activity are private school data. Allowed: the student, their teachers,
+        // and admins (school admins only inside their own school). Anyone else gets 404, as if it did not exist.
+        $allowed = $viewer->id === $user->id
+            || $viewer->role->name === 'super_admin'
+            || ($viewer->role->name === 'school_admin' && $viewer->school_id !== null && $viewer->school_id === $user->school_id)
+            || \App\Models\Enrollment::where('student_id', $user->id)->where('is_banned', false)
+                ->whereIn('class_id', \App\Models\SchoolClass::where('teacher_id', $viewer->id)->pluck('id'))->exists();
+        abort_unless($allowed, 404, 'Profile not found.');
+
         return $this->getPortfolioData($user);
     }
 

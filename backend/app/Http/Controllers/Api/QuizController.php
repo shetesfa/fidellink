@@ -13,6 +13,8 @@ use App\Models\QuizAttempt;
 use App\Services\QuizGradingService;
 use App\Services\NotificationDispatchService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 class QuizController extends Controller
@@ -52,20 +54,25 @@ class QuizController extends Controller
             $data['is_published'] = true;
         }
 
-        $quiz = Quiz::create($data);
+        // One transaction: a quiz is never saved with only some of its questions.
+        $quiz = DB::transaction(function () use ($data, $request) {
+            $quiz = Quiz::create($data);
 
-        foreach ($request->input('questions', []) as $index => $q) {
-            QuizQuestion::create([
-                'quiz_id' => $quiz->id,
-                'question_type' => $q['question_type'],
-                'question_text' => $q['question_text'],
-                'options' => $q['options'] ?? null,
-                'correct_answer' => $q['correct_answer'] ?? null,
-                'points' => $q['points'] ?? 1,
-                'order_index' => $index,
-                'explanation' => $q['explanation'] ?? null,
-            ]);
-        }
+            foreach ($request->input('questions', []) as $index => $q) {
+                QuizQuestion::create([
+                    'quiz_id' => $quiz->id,
+                    'question_type' => $q['question_type'],
+                    'question_text' => $q['question_text'],
+                    'options' => $q['options'] ?? null,
+                    'correct_answer' => $q['correct_answer'] ?? null,
+                    'points' => $q['points'] ?? 1,
+                    'order_index' => $index,
+                    'explanation' => $q['explanation'] ?? null,
+                ]);
+            }
+
+            return $quiz;
+        });
 
         $this->notifyIfPublished($quiz);
 
@@ -110,9 +117,15 @@ class QuizController extends Controller
         $quiz->load('questions');
 
         if (!$isTeacher) {
+            // The explanation usually states the right answer, so it stays hidden too.
             $quiz->questions->each(function ($q) {
-                $q->makeHidden(['correct_answer']);
+                $q->makeHidden(['correct_answer', 'explanation']);
             });
+
+            // Questions of a quiz that has not opened yet (or has closed) are not shown to students.
+            if (!$quiz->isOpen()) {
+                $quiz->setRelation('questions', collect());
+            }
 
             $attemptsUsed = $quiz->attempts()->where('student_id', $request->user()->id)->count();
             return response()->json([
@@ -202,6 +215,12 @@ class QuizController extends Controller
 
         $questions = $quiz->questions()->get(['id', 'question_type', 'question_text', 'options', 'points', 'order_index']);
 
+        // Start time is kept on the server, so a time limit cannot be dodged by editing the app.
+        if ($quiz->time_limit_minutes) {
+            $key = $this->startKey($quiz, $request->user()->id);
+            Cache::add($key, now()->timestamp, now()->addMinutes($quiz->time_limit_minutes + 5));
+        }
+
         if ($quiz->shuffle_questions) {
             $questions = $questions->shuffle()->values();
         }
@@ -222,29 +241,70 @@ class QuizController extends Controller
     {
         Gate::forUser($request->user())->authorize('view', $quiz->schoolClass);
 
+        // A teacher's test submission would pollute the class analytics and the portfolio.
+        if (Gate::forUser($request->user())->allows('manage', $quiz->schoolClass)) {
+            return response()->json(['success' => false, 'message' => 'Teachers cannot submit their own quiz.'], 403);
+        }
+
         if (!$quiz->is_published || !$quiz->isOpen()) {
             return response()->json(['success' => false, 'message' => 'This quiz is not currently open.'], 422);
         }
 
-        $attemptsUsed = $quiz->attempts()->where('student_id', $request->user()->id)->count();
-        if ($attemptsUsed >= $quiz->max_attempts) {
-            return response()->json(['success' => false, 'message' => 'You have used all your attempts for this quiz.'], 422);
+        // One submission at a time per student and quiz: two taps / two requests at once cannot both pass the attempts check.
+        $lock = Cache::lock("quiz-submit:{$quiz->id}:{$request->user()->id}", 15);
+        if (!$lock->get()) {
+            return response()->json(['success' => false, 'message' => 'Your answers are already being submitted.'], 409);
         }
 
-        $result = $this->gradingService->grade($quiz, $request->answers);
+        try {
+            $attemptsUsed = $quiz->attempts()->where('student_id', $request->user()->id)->count();
+            if ($attemptsUsed >= $quiz->max_attempts) {
+                return response()->json(['success' => false, 'message' => 'You have used all your attempts for this quiz.'], 422);
+            }
 
-        $attempt = QuizAttempt::create([
-            'quiz_id' => $quiz->id,
-            'student_id' => $request->user()->id,
-            'answers' => $request->answers,
-            'score' => $result['score'],
-            'max_score' => $result['max_score'],
-            'percentage' => $result['percentage'],
-            'passed' => $result['passed'],
-            'needs_manual_grading' => $result['needs_manual_grading'],
-            'time_taken_seconds' => $request->time_taken_seconds,
-            'submitted_at' => now(),
-        ]);
+            $elapsed = null;
+            if ($quiz->time_limit_minutes) {
+                $startedAt = Cache::get($this->startKey($quiz, $request->user()->id));
+                if (!$startedAt) {
+                    return response()->json(['success' => false, 'message' => 'This quiz is timed. Please open it again to start.'], 422);
+                }
+                $elapsed = max(0, now()->timestamp - (int) $startedAt);
+                // 90 seconds of grace for a slow network, then the time is over.
+                if ($elapsed > $quiz->time_limit_minutes * 60 + 90) {
+                    Cache::forget($this->startKey($quiz, $request->user()->id));
+                    return response()->json(['success' => false, 'message' => 'Time is over for this quiz.'], 422);
+                }
+            }
+
+            // Only answers to this quiz's own questions count; every value is plain text.
+            $questionIds = $quiz->questions()->pluck('id')->map(fn ($id) => (string) $id)->all();
+            $answers = [];
+            foreach ((array) $request->answers as $questionId => $value) {
+                if (in_array((string) $questionId, $questionIds, true)) {
+                    $answers[(int) $questionId] = is_bool($value) ? ($value ? 'True' : 'False') : ($value === null ? null : (string) $value);
+                }
+            }
+
+            $result = $this->gradingService->grade($quiz, $answers);
+
+            $attempt = QuizAttempt::create([
+                'quiz_id' => $quiz->id,
+                'student_id' => $request->user()->id,
+                'answers' => $answers,
+                'score' => $result['score'],
+                'max_score' => $result['max_score'],
+                'percentage' => $result['percentage'],
+                'passed' => $result['passed'],
+                'needs_manual_grading' => $result['needs_manual_grading'],
+                // Server time when the quiz was started with /take, otherwise what the app says.
+                'time_taken_seconds' => $elapsed ?? $request->time_taken_seconds,
+                'submitted_at' => now(),
+            ]);
+
+            Cache::forget($this->startKey($quiz, $request->user()->id));
+        } finally {
+            $lock->release();
+        }
 
         app(\App\Services\ProgressService::class)->recalculate($request->user(), $quiz->schoolClass);
 
@@ -266,6 +326,11 @@ class QuizController extends Controller
             'message' => 'Quiz submitted.',
             'data' => $responseData,
         ]);
+    }
+
+    private function startKey(Quiz $quiz, int $userId): string
+    {
+        return "quiz-start:{$quiz->id}:{$userId}";
     }
 
     /**
@@ -302,6 +367,13 @@ class QuizController extends Controller
             ->where('student_id', $request->user()->id)
             ->latest()
             ->get();
+
+        // Same rule as submit(): scores stay hidden until the teacher allows results (and essays are graded).
+        $attempts->each(function ($attempt) use ($quiz) {
+            if (!$quiz->show_answers_after || $attempt->needs_manual_grading) {
+                $attempt->makeHidden(['score', 'max_score', 'percentage', 'passed', 'answers']);
+            }
+        });
 
         return response()->json(['success' => true, 'data' => ['attempts' => $attempts]]);
     }

@@ -269,7 +269,7 @@ Route::middleware(['auth:sanctum', 'active.user'])->group(function () {
         Route::post('/join', [\App\Http\Controllers\Api\StudyRoomController::class, 'join']);
         Route::post('/{id}/leave', [\App\Http\Controllers\Api\StudyRoomController::class, 'leave']);
         Route::get('/{id}/messages', [\App\Http\Controllers\Api\StudyRoomController::class, 'messages']);
-        Route::post('/{id}/messages', [\App\Http\Controllers\Api\StudyRoomController::class, 'sendMessage']);
+        Route::post('/{id}/messages', [\App\Http\Controllers\Api\StudyRoomController::class, 'sendMessage'])->middleware('throttle:30,1,room-msg');
     });
 
     // Group Assignments

@@ -30,17 +30,19 @@ class ChatController extends Controller
         $userId = $request->user()->id;
 
         // Private: distinct set of people this user has exchanged messages with
+        // distinct() so a user with thousands of messages does not load them all into memory
         $partnerIds = Message::where(function ($q) use ($userId) {
                 $q->where('sender_id', $userId)->orWhere('receiver_id', $userId);
             })
             ->whereNotNull('receiver_id')
+            ->distinct()
             ->get(['sender_id', 'receiver_id'])
             ->flatMap(fn ($m) => [$m->sender_id, $m->receiver_id])
             ->unique()
             ->reject(fn ($id) => $id == $userId)
             ->values();
 
-        $privateConversations = User::whereIn('id', $partnerIds)->get()->map(function ($partner) use ($userId) {
+        $privateConversations = User::whereIn('id', $partnerIds)->get(User::PUBLIC_COLUMNS)->map(function ($partner) use ($userId) {
             $lastMessage = Message::where(function ($q) use ($userId, $partner) {
                     $q->where('sender_id', $userId)->where('receiver_id', $partner->id);
                 })->orWhere(function ($q) use ($userId, $partner) {
@@ -116,6 +118,8 @@ class ChatController extends Controller
      */
     public function sendPrivate(SendMessageRequest $request, int $userId)
     {
+        $this->ensureValidRecipient($request, $userId);
+
         $message = $this->chatService->send($request, $request->user()->id, $userId, null);
 
         return response()->json(['success' => true, 'message' => 'Message sent.', 'data' => ['message' => $message]], 201);
@@ -137,7 +141,8 @@ class ChatController extends Controller
 
         GroupChatMember::create(['group_id' => $group->id, 'user_id' => $request->user()->id, 'role' => 'owner']);
 
-        foreach ($request->input('member_ids', []) as $memberId) {
+        $activeIds = User::whereIn('id', (array) $request->input('member_ids', []))->where('is_active', true)->pluck('id');
+        foreach ($activeIds as $memberId) {
             if ($memberId != $request->user()->id) {
                 GroupChatMember::firstOrCreate(['group_id' => $group->id, 'user_id' => $memberId]);
             }
@@ -267,6 +272,7 @@ class ChatController extends Controller
     public function forward(Request $request, Message $message)
     {
         $this->ensureCanAccessMessage($request, $message);
+        abort_if($message->is_deleted, 404, 'This message was deleted.');
 
         $request->validate([
             'receiver_id' => ['required_without:group_id', 'nullable', 'exists:users,id'],
@@ -277,6 +283,8 @@ class ChatController extends Controller
         if ($request->filled('group_id')) {
             $targetGroup = GroupChat::findOrFail($request->group_id);
             $this->ensureMember($request, $targetGroup);
+        } else {
+            $this->ensureValidRecipient($request, (int) $request->receiver_id);
         }
 
         $forwarded = Message::create([
@@ -303,7 +311,7 @@ class ChatController extends Controller
         $userId = $request->user()->id;
 
         $messages = Message::where('is_deleted', false)
-            ->where('body', 'like', '%' . $request->query . '%')
+            ->where('body', 'like', '%' . $request->input('query') . '%')
             ->where(function ($q) use ($userId) {
                 $q->where('sender_id', $userId)
                   ->orWhere('receiver_id', $userId)
@@ -376,7 +384,7 @@ class ChatController extends Controller
     {
         $this->ensureMember($request, $group);
 
-        return response()->json(['success' => true, 'data' => ['members' => $group->members()->get()]]);
+        return response()->json(['success' => true, 'data' => ['members' => $group->members()->get(array_map(fn ($c) => "users.$c", User::PUBLIC_COLUMNS))]]);
     }
 
     /**
@@ -403,6 +411,13 @@ class ChatController extends Controller
         GroupChatMember::where('group_id', $group->id)->where('user_id', $userId)->delete();
 
         return response()->json(['success' => true, 'message' => 'Member removed.']);
+    }
+
+    /** A private message needs another, existing, active user (not yourself, not a deleted or blocked account). */
+    private function ensureValidRecipient(Request $request, int $userId): void
+    {
+        abort_if($userId === $request->user()->id, 422, 'You cannot send a message to yourself.');
+        abort_unless(User::where('id', $userId)->where('is_active', true)->exists(), 404, 'User not found.');
     }
 
     private function ensureGroupAdmin(Request $request, GroupChat $group): void

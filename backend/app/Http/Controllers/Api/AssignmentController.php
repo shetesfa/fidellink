@@ -160,6 +160,10 @@ class AssignmentController extends Controller
             return response()->json(['success' => false, 'message' => 'Teachers cannot submit assignments.'], 403);
         }
 
+        if (!$assignment->is_published) {
+            return response()->json(['success' => false, 'message' => 'Assignment not found.'], 404);
+        }
+
         $isLate = $assignment->isPastDue();
 
         if ($isLate && !$assignment->allow_late) {
@@ -242,9 +246,31 @@ class AssignmentController extends Controller
         ]);
     }
 
-    public function groups($id)
+    /** Group endpoints used to check nothing: anyone logged in could read, create and join groups of ANY class. */
+    private function authorizeGroupAccess(Request $request, Assignment $assignment, bool $studentOnly = false): void
     {
-        $assignment = Assignment::findOrFail($id);
+        $gate = Gate::forUser($request->user());
+        $gate->authorize('view', $assignment->schoolClass);
+        $canManage = $gate->allows('manage', $assignment->schoolClass);
+        abort_if(!$canManage && !$assignment->is_published, 404, 'Assignment not found.');
+        abort_if($studentOnly && $canManage, 403, 'Teachers cannot join student groups.');
+    }
+
+    /** A student belongs to one group per assignment. */
+    private function abortIfAlreadyInAGroup(Request $request, Assignment $assignment, ?int $exceptGroupId = null): void
+    {
+        $query = \App\Models\AssignmentGroupMember::where('user_id', $request->user()->id)
+            ->whereIn('assignment_group_id', \App\Models\AssignmentGroup::where('assignment_id', $assignment->id)->pluck('id'));
+        if ($exceptGroupId) {
+            $query->where('assignment_group_id', '!=', $exceptGroupId);
+        }
+        abort_if($query->exists(), 422, 'You are already in a group for this assignment.');
+    }
+
+    public function groups(Request $request, $id)
+    {
+        $assignment = Assignment::with('schoolClass')->findOrFail($id);
+        $this->authorizeGroupAccess($request, $assignment);
         $groups = \App\Models\AssignmentGroup::where('assignment_id', $id)
             ->with('members.user')
             ->get();
@@ -258,7 +284,9 @@ class AssignmentController extends Controller
     public function createGroup(Request $request, $id)
     {
         $request->validate(['name' => 'required|string|max:150']);
-        $assignment = Assignment::findOrFail($id);
+        $assignment = Assignment::with('schoolClass')->findOrFail($id);
+        $this->authorizeGroupAccess($request, $assignment, true);
+        $this->abortIfAlreadyInAGroup($request, $assignment);
 
         $group = \App\Models\AssignmentGroup::create([
             'assignment_id' => $assignment->id,
@@ -279,8 +307,10 @@ class AssignmentController extends Controller
 
     public function joinGroup(Request $request, $id, $groupId)
     {
-        $assignment = Assignment::findOrFail($id);
+        $assignment = Assignment::with('schoolClass')->findOrFail($id);
+        $this->authorizeGroupAccess($request, $assignment, true);
         $group = \App\Models\AssignmentGroup::where('assignment_id', $id)->findOrFail($groupId);
+        $this->abortIfAlreadyInAGroup($request, $assignment, $group->id);
 
         if ($group->is_full) {
             return response()->json(['success' => false, 'message' => 'Group is full'], 400);

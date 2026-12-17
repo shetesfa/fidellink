@@ -26,7 +26,7 @@ class Assignment extends Model
 
     public function teacher()
     {
-        return $this->belongsTo(User::class, 'teacher_id');
+        return $this->belongsTo(User::class, 'teacher_id')->select(User::PUBLIC_COLUMNS);
     }
 
     public function submissions()
