@@ -29,7 +29,7 @@ class VideoMeeting extends Model
 
     public function host()
     {
-        return $this->belongsTo(User::class, 'host_id');
+        return $this->belongsTo(User::class, 'host_id')->select(User::PUBLIC_COLUMNS);
     }
 
     public static function generateUniqueRoomId(): string

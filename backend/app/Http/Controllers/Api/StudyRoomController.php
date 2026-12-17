@@ -41,7 +41,7 @@ class StudyRoomController extends Controller
         $request->validate([
             'name' => 'required|string|max:200',
             'subject' => 'nullable|string|max:100',
-            'description' => 'nullable|string',
+            'description' => 'nullable|string|max:2000',
             'is_public' => 'boolean',
         ]);
 
@@ -51,7 +51,7 @@ class StudyRoomController extends Controller
             'subject' => $request->subject,
             'description' => $request->description,
             'is_public' => $request->is_public ?? true,
-            'join_code' => Str::upper(Str::random(6)),
+            'join_code' => $this->uniqueJoinCode(),
         ]);
 
         StudyRoomMember::create([
@@ -83,7 +83,11 @@ class StudyRoomController extends Controller
             'join_code' => 'required|string',
         ]);
 
-        $room = StudyRoom::where('join_code', $request->join_code)->firstOrFail();
+        $room = StudyRoom::where('join_code', strtoupper(trim($request->join_code)))->firstOrFail();
+
+        if (!$room->is_active) {
+            return response()->json(['success' => false, 'message' => 'This study room is closed.'], 422);
+        }
 
         $existing = StudyRoomMember::where('study_room_id', $room->id)
             ->where('user_id', $request->user()->id)
@@ -136,7 +140,7 @@ class StudyRoomController extends Controller
     public function sendMessage(Request $request, $id)
     {
         $request->validate([
-            'body' => 'required|string',
+            'body' => 'required|string|max:5000',
         ]);
 
         $room = StudyRoom::findOrFail($id);
@@ -149,7 +153,11 @@ class StudyRoomController extends Controller
         ]);
 
         $aiResponse = null;
-        if (preg_match('/@(fidel|edulink)\b/i', $request->body)) {
+        // @fidel calls the AI (costs quota): at most 10 per minute per user.
+        $aiKey = 'room-ai:' . $request->user()->id;
+        if (preg_match('/@(fidel|edulink)\b/i', $request->body)
+            && !\Illuminate\Support\Facades\RateLimiter::tooManyAttempts($aiKey, 10)) {
+            \Illuminate\Support\Facades\RateLimiter::hit($aiKey, 60);
             $question = trim(preg_replace('/@(fidel|edulink)\b/i', '', $request->body));
             if ($question) {
                 $aiRouter = new AiRouterService();
@@ -171,6 +179,15 @@ class StudyRoomController extends Controller
                 'ai_response' => $aiResponse
             ]
         ]);
+    }
+
+    private function uniqueJoinCode(): string
+    {
+        do {
+            $code = Str::upper(Str::random(6));
+        } while (StudyRoom::where('join_code', $code)->exists());
+
+        return $code;
     }
 
     private function ensureRoomMember(Request $request, StudyRoom $room): void

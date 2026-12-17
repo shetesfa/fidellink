@@ -56,8 +56,9 @@ class SearchController extends Controller
             })
             ->when($user->school_id, fn ($q) => $q->where('school_id', $user->school_id))
             ->where('id', '!=', $user->id)
+            ->where('is_active', true)
             ->limit(10)
-            ->get(['id', 'first_name', 'last_name', 'email', 'username', 'profile_photo', 'role_id']);
+            ->get(User::PUBLIC_COLUMNS); // no email: people search must not reveal addresses
 
         return response()->json([
             'success' => true,

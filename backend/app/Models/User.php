@@ -20,6 +20,13 @@ class User extends Authenticatable
         'bio', 'grade', 'education_level', 'department', 'phone', 'date_of_birth', 'gender', 'is_active',
     ];
 
+    /**
+     * The only user fields other people may see (names, photo, handle, role).
+     * Email, phone, birth date and Google id are private: relations that other users
+     * can load (message sender, announcement author, study-room members ...) select only these.
+     */
+    public const PUBLIC_COLUMNS = ['id', 'first_name', 'last_name', 'username', 'profile_photo', 'role_id', 'is_active'];
+
     protected $hidden = [
         'password', 'remember_token', 'otp_code_hash',
         'password_reset_token_hash',

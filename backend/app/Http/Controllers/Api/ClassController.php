@@ -8,6 +8,8 @@ use App\Http\Requests\Classes\JoinClassRequest;
 use App\Http\Requests\Classes\UpdateClassRequest;
 use App\Models\SchoolClass;
 use App\Models\Enrollment;
+use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 
@@ -64,9 +66,16 @@ class ClassController extends Controller
     {
         Gate::forUser($request->user())->authorize('view', $class);
 
+        $class->load(['teacher' => fn ($q) => $q->select(User::PUBLIC_COLUMNS), 'grade'])->loadCount('students');
+
+        // The join code lets people into the class: only the teacher/admin sees it.
+        if (!Gate::forUser($request->user())->allows('manage', $class)) {
+            $class->makeHidden(['join_code', 'invite_link']);
+        }
+
         return response()->json([
             'success' => true,
-            'data' => ['class' => $class->load('teacher', 'grade')->loadCount('students')],
+            'data' => ['class' => $class],
         ]);
     }
 
@@ -112,6 +121,10 @@ class ClassController extends Controller
             return response()->json(['success' => false, 'message' => 'This class is no longer active.'], 422);
         }
 
+        if ($class->teacher_id === $request->user()->id) {
+            return response()->json(['success' => false, 'message' => 'You teach this class.'], 422);
+        }
+
         $already = Enrollment::where('class_id', $class->id)
             ->where('student_id', $request->user()->id)
             ->first();
@@ -127,10 +140,15 @@ class ClassController extends Controller
             return response()->json(['success' => false, 'message' => 'This class is full.'], 422);
         }
 
-        Enrollment::create([
-            'class_id' => $class->id,
-            'student_id' => $request->user()->id,
-        ]);
+        try {
+            Enrollment::create([
+                'class_id' => $class->id,
+                'student_id' => $request->user()->id,
+            ]);
+        } catch (UniqueConstraintViolationException $e) {
+            // Two taps / two requests at once: the unique (class, student) index stops the duplicate.
+            return response()->json(['success' => false, 'message' => 'You already joined this class.'], 422);
+        }
 
         return response()->json([
             'success' => true,
@@ -168,7 +186,12 @@ class ClassController extends Controller
     {
         Gate::forUser($request->user())->authorize('view', $class);
 
-        $students = $class->students()->get();
+        // Classmates see names and photos only. Email, phone and birth date are for the teacher/admin.
+        $canManage = Gate::forUser($request->user())->allows('manage', $class);
+        $students = $canManage
+            ? $class->students()->get()
+            : $class->students()->where('enrollments.is_banned', false)
+                ->get(array_map(fn ($c) => "users.$c", User::PUBLIC_COLUMNS));
 
         return response()->json([
             'success' => true,

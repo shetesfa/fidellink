@@ -22,6 +22,6 @@ class StudyRoomMember extends Model
 
     public function user()
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->select(User::PUBLIC_COLUMNS);
     }
 }
