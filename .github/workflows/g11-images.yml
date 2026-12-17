@@ -1,0 +1,47 @@
+name: Load Grade 11 book images
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/g11-images.yml'
+permissions:
+  contents: write
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Install tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+      - name: Download and render Grade 11 books
+        run: |
+          set -e
+          mkdir -p /tmp/pdf
+          curl -sL -o /tmp/pdf/Economics.pdf "https://content.temari.et/textbooks/32ceb6d4/Grade-11-Economics_Student-Textbook_English.pdf"
+          curl -sL -o /tmp/pdf/Geography.pdf "https://kehulum.com/bfile_asset/books_98/collection/grade-11-geography-new-curriculum--student-textbook-kehulumcom1759920987ac44.pdf"
+          curl -sL -o /tmp/pdf/History.pdf "https://content.temari.et/textbooks/79eebe48/Grade-11-History_Student-Textbook_English.pdf"
+          curl -sL -o /tmp/pdf/Information_Technology.pdf "https://content.temari.et/textbooks/720d3e32/Grade-11-Information-Communication-Technology_Student-Textbook_English.pdf"
+          curl -sL -o /tmp/pdf/Mathematics.pdf "https://content.temari.et/textbooks/9477914b/Grade-11-Mathematics_Student-Textbook_English.pdf"
+          for s in Economics Geography History Information_Technology Mathematics; do
+            echo "== $s $(pdfinfo /tmp/pdf/$s.pdf | grep Pages)"
+            mkdir -p textbook_ai/data/page_images/grade_11/$s
+            pdftoppm -jpeg -r 120 -jpegopt quality=85 /tmp/pdf/$s.pdf /tmp/pdf/out
+            for f in /tmp/pdf/out-*.jpg; do
+              n=$(basename "$f" | sed 's/out-0*\([0-9]*\)\.jpg/\1/')
+              mv "$f" "textbook_ai/data/page_images/grade_11/$s/$(printf 'p%04d.jpg' $n)"
+            done
+            ls textbook_ai/data/page_images/grade_11/$s | wc -l
+          done
+      - name: Ingest Grade 11 Mathematics text into textbooks.db
+        run: |
+          cp /tmp/pdf/Mathematics.pdf /tmp/math.pdf
+          python3 textbook_ai/scripts/ingest_g11_math.py /tmp/math.pdf textbook_ai/data/textbooks.db
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add textbook_ai/data/page_images/grade_11 textbook_ai/data/textbooks.db
+          git commit -m "data: Grade 11 Economics/Geography/History/IT/Mathematics page images + Mathematics text (Ministry 2023 textbooks)" || echo "nothing to commit"
+          git push
