@@ -30,6 +30,8 @@ trait UnitReview
         'ሰባት' => 7, 'ስምንት' => 8, 'ዘጠኝ' => 9, 'አሥር' => 10, 'አስር' => 10,
     ];
 
+    private const UNIT_MIN_PAGES = 3;
+
     private const UNIT_EN_NUMBERS = [
         'one' => 1, 'two' => 2, 'three' => 3, 'four' => 4, 'five' => 5, 'six' => 6, 'seven' => 7, 'eight' => 8,
         'nine' => 9, 'ten' => 10, 'eleven' => 11, 'twelve' => 12, 'thirteen' => 13, 'fourteen' => 14, 'fifteen' => 15,
@@ -228,10 +230,8 @@ trait UnitReview
             return null;
         }
 
-        $starts = [];   // unit number => first page
-        $titles = [];   // unit number => title line
+        $cands = [];    // unit number => [[page, title], ...] every page whose top announces that unit
         $tocPages = [];
-        $last = 0;
         foreach ($rows as $row) {
             $head = (string) $row['head'];
             if ($this->unitLooksLikeContents($head)) {
@@ -239,12 +239,11 @@ trait UnitReview
                 continue;
             }
             $n = $this->unitNumberAtTop($head, $title);
-            if ($n !== null && $n > $last && !isset($starts[$n]) && $n <= $last + 3) {
-                $starts[$n] = (int) $row['page_number'];
-                $titles[$n] = $title;
-                $last = $n;
+            if ($n !== null && $n >= 1 && $n <= 40) {
+                $cands[$n][] = [(int) $row['page_number'], $title];
             }
         }
+        [$starts, $titles] = $this->unitPickStarts($cands);
 
         $lastBookPage = (int) end($rows)['page_number'];
         $starts = $this->unitApplyContents($db, (int) $grade, (string) $book, $starts, $tocPages, $lastBookPage);
@@ -268,6 +267,86 @@ trait UnitReview
         return ['grade' => $grade, 'subject' => $book, 'unit' => $unit, 'first' => $first, 'last' => $end, 'title' => $titles[$unit] ?? '', 'capped' => $capped];
     }
 
+    /**
+     * One start page per unit: rising order, and a unit must not be squeezed into fewer than UNIT_MIN_PAGES pages
+     * by the next unit's first candidate (that is a contents page listing "UNIT 1", "UNIT 2" one after the other,
+     * not the real opener pages).
+     */
+    private function unitPickStarts(array $cands): array
+    {
+        ksort($cands);
+        $nums = array_keys($cands);
+        $starts = [];
+        $titles = [];
+        $prev = 0;
+        $lastN = 0;
+        foreach ($nums as $n) {
+            if ($n > $lastN + 3) {
+                continue;
+            }
+            foreach ($cands[$n] as [$page, $title]) {
+                if ($page <= $prev) {
+                    continue;
+                }
+                $squeezed = false;
+                foreach ($nums as $m) {
+                    if ($m <= $n) { continue; }
+                    $nextPage = null;
+                    foreach ($cands[$m] as [$pm]) {
+                        if ($pm > $page) { $nextPage = $pm; break; }
+                    }
+                    if ($nextPage !== null) {
+                        $squeezed = $nextPage - $page < self::UNIT_MIN_PAGES;
+                        break;
+                    }
+                }
+                if ($squeezed) {
+                    continue;
+                }
+                $starts[$n] = $page;
+                $titles[$n] = $title;
+                $prev = $page;
+                $lastN = $n;
+                break;
+            }
+        }
+
+        return [$starts, $titles];
+    }
+
+    /**
+     * Unit => printed page from the text of a contents page. The page number may sit on the unit line
+     * ("ምዕራፍ አንድ ጓደኝነት ..... 1") or alone on the next line.
+     *
+     * @return array<int,int>
+     */
+    private function unitContentsEntries(string $content, string $num): array
+    {
+        $out = [];
+        if (!preg_match_all('/(?:^|\n)[\s\W\d_]{0,8}(?:UNIT|Unit|CHAPTER|Chapter|ም[ዕእ]ራፍ)\s*(' . $num . ')\b([^\n]*)(?=(?:\n([^\n]*))?(?:\n([^\n]*))?)/u', $content, $all, PREG_SET_ORDER)) {
+            return $out;
+        }
+        foreach ($all as $m) {
+            $n = $this->unitNumberFromToken($m[1]);
+            if ($n === null || isset($out[$n])) {
+                continue;
+            }
+            $page = null;
+            if (preg_match('/(?<![\d.])(\d{1,3})[ \t]*$/u', rtrim($m[2]), $pm)) {
+                $page = (int) $pm[1];
+            } elseif (isset($m[3]) && preg_match('/^[\s.·…_-]*(\d{1,3})[\s.]*$/u', $m[3], $pm)) {
+                $page = (int) $pm[1];
+            } elseif (isset($m[4]) && isset($m[3]) && trim($m[3]) !== '' && !preg_match('/(?:UNIT|Unit|CHAPTER|Chapter|ም[ዕእ]ራፍ)/u', $m[3]) && preg_match('/^[\s.·…_-]*(\d{1,3})[\s.]*$/u', $m[4], $pm)) {
+                $page = (int) $pm[1];
+            }
+            if ($page !== null && $page > 0) {
+                $out[$n] = $page;
+            }
+        }
+
+        return $out;
+    }
+
     /** A unit number from digits, an Amharic word or an English word ("3", "ሦስት", "THREE"). */
     private function unitNumberFromToken(string $token): ?int
     {
@@ -289,7 +368,7 @@ trait UnitReview
         $title = null;
         $top = mb_substr($head, 0, 300);
         $num = $this->unitNumberPattern();
-        if (preg_match('/(?:^|\n)[\s\W_]{0,6}((?:UNIT|Unit|CHAPTER|Chapter|ምዕራፍ)\s*(' . $num . ')\b[^\n]{0,80})/u', $top, $m)) {
+        if (preg_match('/(?:^|\n)[\s\W_]{0,6}((?:UNIT|Unit|CHAPTER|Chapter|ም[ዕእ]ራፍ)\s*(' . $num . ')\b[^\n]{0,80})/u', $top, $m)) {
             $n = $this->unitNumberFromToken($m[2]);
             if ($n !== null) {
                 $title = trim(preg_replace('/\s+/u', ' ', $m[1]));
@@ -312,7 +391,7 @@ trait UnitReview
     {
         $num = $this->unitNumberPattern();
         $found = [];
-        if (preg_match_all('/(?:^|\n)[\s\W_]{0,6}(?:UNIT|Unit|CHAPTER|Chapter|ምዕራፍ)\s*(' . $num . ')\b/u', $head, $m)) {
+        if (preg_match_all('/(?:^|\n)[\s\W\d_]{0,8}(?:UNIT|Unit|CHAPTER|Chapter|ም[ዕእ]ራፍ)\s*(' . $num . ')\b/u', $head, $m)) {
             foreach ($m[1] as $token) {
                 $n = $this->unitNumberFromToken($token);
                 if ($n !== null) {
@@ -323,8 +402,12 @@ trait UnitReview
         if (count($found) >= 2) {
             return true;
         }
+        // A page of lines that end in page numbers ("1.1 Atoms ........ 3") is a contents page.
+        if (preg_match_all('/^[^\n]{3,90}?(?:\.{2,}|\s)\d{1,3}[ \t]*$/mu', mb_substr($head, 0, 1500), $mm) >= 4) {
+            return true;
+        }
         // One unit line that ends with a page number: "ምዕራፍ አንድ ጓደኝነት 1", "Unit 1 Numbers .... 1".
-        if (preg_match('/(?:^|\n)[\s\W_]{0,6}(?:UNIT|Unit|CHAPTER|Chapter|ምዕራፍ)\s*(?:' . $num . ')\b([^\n]{0,80})/u', mb_substr($head, 0, 300), $m)
+        if (preg_match('/(?:^|\n)[\s\W_]{0,6}(?:UNIT|Unit|CHAPTER|Chapter|ም[ዕእ]ራፍ)\s*(?:' . $num . ')\b([^\n]{0,80})/u', mb_substr($head, 0, 300), $m)
             && preg_match('/(?:\.{2,}|[\s·…]{2,}|\s)\d{1,3}\s*$/u', rtrim($m[1]))) {
             return true;
         }
@@ -350,12 +433,9 @@ trait UnitReview
         foreach (array_slice($tocPages, 0, 8) as $pn) {
             $stmt->execute([$grade, $book, $pn]);
             $content = (string) $stmt->fetchColumn();
-            if (preg_match_all('/(?:^|\n)[\s\W_]{0,6}(?:UNIT|Unit|CHAPTER|Chapter|ምዕራፍ)\s*(' . $num . ')\b[^\n]*?[\s.·…_-]+(\d{1,3})[ \t]*(?=\n|$)/u', $content, $mm, PREG_SET_ORDER)) {
-                foreach ($mm as $m) {
-                    $n = $this->unitNumberFromToken($m[1]);
-                    if ($n !== null && !isset($toc[$n])) {
-                        $toc[$n] = (int) $m[2];
-                    }
+            foreach ($this->unitContentsEntries($content, $num) as $n => $printed) {
+                if (!isset($toc[$n])) {
+                    $toc[$n] = $printed;
                 }
             }
         }

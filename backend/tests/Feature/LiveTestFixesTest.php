@@ -194,6 +194,76 @@ class LiveTestFixesTest extends TestCase
         $this->assertSame(17, $this->outline(7, 'Mathematics', 2)->json('data.pages.from'));
     }
 
+    public function test_contents_pages_that_list_one_unit_each_do_not_become_the_unit_start(): void
+    {
+        // Grade 12 Chemistry shape: contents on pages 4-6 (page 5 shows only "UNIT 1", page 6 only "UNIT 2"), real openers on 9 and 64.
+        $pages = [];
+        for ($p = 1; $p <= 142; $p++) {
+            $pages[$p] = "Chemistry teaching text {$p} " . str_repeat('word ', 80);
+        }
+        $pages[4] = "Table of contents\n1.1 Atoms ........ 9\n1.2 Bonds ........ 20\n1.3 Moles ........ 40\n2.1 Rates ........ 64\n2.2 Energy ........ 90";
+        $pages[5] = "UNIT 1\nStructure of the atom\nMain contents";
+        $pages[6] = "UNIT 2\nChemical bonding\nMain contents";
+        $pages[9] = "UNIT 1\nSTRUCTURE OF THE ATOM\nLearning outcomes\n" . str_repeat('body ', 100);
+        $pages[64] = "UNIT 2\nCHEMICAL BONDING\nLearning outcomes\n" . str_repeat('body ', 100);
+        $this->useBook(12, 'Chemistry', $pages);
+
+        $this->assertSame([9, 63], [$this->outline(12, 'Chemistry', 1)->json('data.pages.from'), $this->outline(12, 'Chemistry', 1)->json('data.pages.to')]);
+        $this->assertSame([64, 142], [$this->outline(12, 'Chemistry', 2)->json('data.pages.from'), $this->outline(12, 'Chemistry', 2)->json('data.pages.to')]);
+    }
+
+    public function test_grade_9_maths_keeps_its_known_ranges(): void
+    {
+        $pages = [];
+        for ($p = 1; $p <= 160; $p++) {
+            $pages[$p] = "Mathematics teaching text {$p} " . str_repeat('word ', 60);
+        }
+        $pages[5] = "CONTENTS\nUnit 1 Sets ........ 1\nUnit 2 Numbers ........ 27\nUnit 3 Algebra ........ 105";
+        $pages[12] = "UNIT 1\nRELATIONS AND FUNCTIONS\nUnit outcomes";
+        $pages[38] = "UNIT 2\nPOLYNOMIAL FUNCTIONS\nUnit outcomes";
+        $pages[116] = "UNIT 3\nSOLUTION OF EQUATIONS\nUnit outcomes";
+        $this->useBook(9, 'Mathematics', $pages);
+
+        $this->assertSame([12, 37], [$this->outline(9, 'Mathematics', 1)->json('data.pages.from'), $this->outline(9, 'Mathematics', 1)->json('data.pages.to')]);
+        $this->assertSame([38, 115], [$this->outline(9, 'Mathematics', 2)->json('data.pages.from'), $this->outline(9, 'Mathematics', 2)->json('data.pages.to')]);
+    }
+
+    public function test_amharic_contents_with_the_page_number_on_its_own_line_and_the_other_chapter_spelling(): void
+    {
+        $pages = [];
+        for ($p = 1; $p <= 60; $p++) {
+            $pages[$p] = "የመማሪያ ጽሑፍ {$p}";
+        }
+        $pages[4] = "ማውጫ\nምእራፍ አንድ\nጓደኝነት\n1\nምእራፍ ሁለት\nቤተሰብ\n14\nምእራፍ ሦስት\nጤና\n30";
+        $pages[21] = "ምእራፍ ሁለት\nቤተሰብ";
+        $this->useBook(5, 'Amharic', $pages);
+
+        $this->assertSame([8, 20], [$this->outline(5, 'Amharic', 1)->json('data.pages.from'), $this->outline(5, 'Amharic', 1)->json('data.pages.to')]);
+        $this->assertSame([21, 36], [$this->outline(5, 'Amharic', 2)->json('data.pages.from'), $this->outline(5, 'Amharic', 2)->json('data.pages.to')]);
+        $this->assertSame(37, $this->outline(5, 'Amharic', 3)->json('data.pages.from'));
+    }
+
+    // ------------------------------------------------------------ marker and HTML clean-up, hidden practice answer
+
+    public function test_source_markers_and_html_never_reach_the_student(): void
+    {
+        $this->assertSame("Hello\n\n**bold** and *it*\nline", \App\Support\AnswerTidy::tidy("[[SOURCE:1]]\n[[SOURCE:2]]\nHello\n\n<b>bold</b> and <i>it</i><br>line [[SOURCE:3]]"));
+        $this->assertSame('use `<b>` tag', \App\Support\AnswerTidy::tidy('use `<b>` tag'));
+        $this->assertSame('a < b and 3 > 2', \App\Support\AnswerTidy::tidy('a < b and 3 > 2'));
+    }
+
+    public function test_the_practice_answer_is_not_written_and_check_my_answer_is_an_intent(): void
+    {
+        $controller = app(TextbookAiController::class);
+        $prompt = (new \ReflectionMethod($controller, 'buildTeachingPrompt'))->invoke(
+            $controller, 'page 37 Example 1', [['grade' => 6, 'subject' => 'Mathematics', 'page_number' => 44, 'chapter' => 'U2', 'content_preview' => 'Example 1']],
+            [6], 'am', 'page_explain', 'page 37', false, '', 'Example 1'
+        );
+        $this->assertStringContainsString('Do NOT write its answer', $prompt);
+        $this->assertStringNotContainsString('its answer on the last line', $prompt);
+        $this->assertSame('check_answer', (new \ReflectionMethod($controller, 'detectIntent'))->invoke($controller, 'Check my answer'));
+    }
+
     // ------------------------------------------------------------ 4. photo past-exam card
 
     public function test_photo_response_carries_the_past_exam_match_and_hides_the_answer_until_step_4(): void
