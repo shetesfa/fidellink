@@ -53,6 +53,18 @@ class TextbookAiController extends Controller
     // ─────────────────────────────────────────────────────────────────────────
     public function query(Request $request): JsonResponse
     {
+        $response = $this->runQuery($request);
+        $data = $response->getData(true);
+        if (is_array($data) && isset($data['response']) && is_string($data['response'])) {
+            $data['response'] = \App\Support\AnswerTidy::tidy($data['response']);
+            $response->setData($data);
+        }
+
+        return $response;
+    }
+
+    private function runQuery(Request $request): JsonResponse
+    {
         // Allow long Ollama responses — PHP default 60s is too short
         set_time_limit(300);
 
@@ -249,6 +261,9 @@ class TextbookAiController extends Controller
             }
             $nextPage = $tutor['end'] + 1;
             $tutorActions = ['I did not understand this part', 'Give an example', 'Quiz me on this page', "Explain page {$nextPage}"];
+            if ($focusPhrase !== '') {
+                array_unshift($tutorActions, 'Check my answer');
+            }
         } elseif ($tutor['mode'] === 'item_lookup') {
             $subj = trim((string) ($subjects[0] ?? ''));
             if ($subj === '') $subj = $this->inferSubjectFromQuestion($question, $grades);
@@ -417,7 +432,7 @@ class TextbookAiController extends Controller
         // before the letter-verification rule are not served again.
         $cacheKey = $this->buildCacheKey($question . '|topic:' . $resolvedTopic . '|intent:' . $intent . ($deepThink ? '|deep' : '') . ($this->looksLikeChoiceQuestion($question) ? '|choice-v2' : ''), $grades, $subjects, $language);
         // Tutor answers depend on the conversation and on the exact pages, so they are never cached.
-        $useCache = $presetPages === null && !in_array($intent, ['page_explain', 'followup_part', 'simplify'], true);
+        $useCache = $presetPages === null && !in_array($intent, ['page_explain', 'followup_part', 'simplify', 'check_answer'], true);
         $cached = $useCache ? $this->getCachedResponse($cacheKey) : null;
         // A cached answer cut off mid-sentence must not be served forever.
         if ($cached !== null && $intent === 'summarize' && mb_strlen(trim((string) $cached['response'])) < 500) {
@@ -2369,7 +2384,7 @@ class TextbookAiController extends Controller
             if ($i === $n - 1 && $role === 'Student' && strcasecmp($text, trim($question)) === 0) continue;
             $text = preg_replace('/\[\[SOURCE:\d+\]\]/', '', $text);
             $text = preg_replace('/\s+/u', ' ', $text);
-            $limit = $role === 'Tutor' ? 1200 : 400;
+            $limit = $role === 'Tutor' ? 2500 : 400;
             if (mb_strlen($text) > $limit) $text = mb_substr($text, 0, $limit) . '…';
             $turns[] = "{$role}: {$text}";
         }
@@ -2395,6 +2410,9 @@ class TextbookAiController extends Controller
     {
         $q = mb_strtolower(trim($question));
 
+        if (str_contains($q, 'check my answer') || str_contains($q, 'my answer is') || str_contains($q, 'መልሴን')) {
+            return 'check_answer';
+        }
         if (str_contains($q, 'quiz') || str_contains($q, 'test me') || str_contains($q, 'practice question') || str_contains($q, 'ፈትነኝ')) {
             return 'create_quiz';
         }
@@ -2548,6 +2566,7 @@ class TextbookAiController extends Controller
             'explain_more' => "The student wants a deeper, step-by-step detailed breakdown of '{$resolvedTopic}'. Provide clear numbered points explaining mechanisms, components, and key biological/scientific processes.",
             'why_question' => "The student is asking WHY: '{$question}'. Focus directly on explaining the scientific reason/cause using facts from the textbook sources.",
             'give_example' => "The student asked for EXAMPLES regarding '{$resolvedTopic}'. Provide AT LEAST 2 distinct, concrete worked examples directly from the textbook pages above (e.g. Example 1 and Example 2), citing each page number clearly.",
+            'check_answer' => "The student wants to check their answer to the \"Now you try\" question in CONVERSATION SO FAR. If they wrote an answer, check it kindly: say whether it is right, and if not show where it went wrong in short numbered steps. If they wrote no answer, show the full solution of that practice question in short numbered steps. Keep it short.",
             'create_quiz'  => "The student typed 'Quiz me'. Generate 3 practice quiz questions (MCQ + Short Answer) directly grounded in the textbook sources below, including an Answer Key with page citations.",
             'page_explain' => "The student says they did NOT understand the textbook page(s) shown below. Act like a patient, kind teacher, but do NOT narrate the page line by line. Find the 3-5 ideas that matter most on the page and teach those: what each means in plain words, why it works, and one small worked example taken from the page. Mention a figure or table only when it is needed to understand an idea.",
             'followup_part' => "The student did NOT understand one part of your previous explanation (see CONVERSATION SO FAR). Re-explain ONLY that part, much simpler and slower than before, in different words, with a fresh everyday analogy from Ethiopian daily life. If no specific part is named, re-explain your previous answer in 4 very short, simple steps and then ask which sentence or word is still unclear. Never repeat your earlier wording.",
@@ -2578,7 +2597,7 @@ class TextbookAiController extends Controller
         // The student asked about ONE named item ("Example 1", "Exercise 2.3"): answer just that, briefly.
         if ($intent === 'page_explain' && $focusPhrase !== '') {
             $intentInstruction = "The student did not understand ONE thing in the book: \"{$focusPhrase}\". Answer ONLY about that item. Do not explain the rest of the page. Be brief and concrete: the student wants to see how it is solved, not a lecture.";
-            $formatRule = "Use exactly this short format (a phone screen, no long text):\n   ### 📌 The question\n   (copy the item's question or task from the page in one or two lines, with its exact numbers)\n   ### 🪜 Step by step\n   (3-6 numbered steps. Each step is ONE short line: what you do, then WHY in a few words. Show every calculation on its own line.)\n   ### 💡 The rule behind it\n   (the one rule or idea used, in one or two plain sentences, and the book page where it is taught if the sources show it)\n   ### ✏️ Now you try\n   (one similar question with different numbers; its answer on the last line)\n   Do not add other sections. Total length: about 150-250 words.";
+            $formatRule = "Use exactly this short format (a phone screen, no long text):\n   ### 📌 The question\n   (copy the item's question or task from the page in one or two lines, with its exact numbers)\n   ### 🪜 Step by step\n   (3-6 numbered steps. Each step is ONE short line: what you do, then WHY in a few words. Show every calculation on its own line.)\n   ### 💡 The rule behind it\n   (the one rule or idea used, in one or two plain sentences, and the book page where it is taught if the sources show it)\n   ### ✏️ Now you try\n   (one similar question with different numbers. Do NOT write its answer or its solution, the student must try first. End with exactly one line: \"Write your answer, or tap Check my answer.\")\n   Do not add other sections. Total length: about 150-250 words.";
         }
         $mathRule = "\n10. WRITING MATH: the phone cannot show LaTeX. Never use \$, \\frac, \\sqrt, ^ or _ . Write powers with superscripts (x², 10³, 2⁻¹), roots as √9, simple fractions as ½ or (a)/(b) with brackets, and use × ÷ ± ≤ ≥ ≠ ≈ ∈ ∉ ∪ ∩ π. Put each calculation step on its own line. Write numbers exactly as in the book.";
         $citeRule = $isTutor
