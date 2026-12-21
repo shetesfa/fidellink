@@ -148,6 +148,11 @@ trait UnitReview
     /** A chat answer that introduces the full review (no AI call), or null when this is not a whole-unit ask. */
     private function unitReviewIntro(string $question, array $grades, array $subjects, string $language): ?JsonResponse
     {
+        // A named page or a named example/exercise is an exact-page request:
+        // it wins over the full-unit review (Tesfa's exact-page rule).
+        if ($this->parsePageRequest($question) !== null || $this->parseItemRef($question) !== null) {
+            return null;
+        }
         $unitNumber = $this->unitRequestedNumber($question);
         if ($unitNumber === null || empty($grades)) {
             return null;
