@@ -231,22 +231,39 @@ trait UnitReview
         }
 
         $cands = [];    // unit number => [[page, title], ...] every page whose top announces that unit
+        $weak = [];     // unit number => [page, ...] heading-like mentions near a page top (fill only)
+        $openers = [];  // pages with an Amharic unit-opener outcomes block ("ከምዕራፉ የሚጠበቅ ውጤት")
         $tocPages = [];
         foreach ($rows as $row) {
             $head = (string) $row['head'];
-            if ($this->unitLooksLikeContents($head)) {
-                $tocPages[] = (int) $row['page_number'];
+            $page = (int) $row['page_number'];
+            // Some contents pages are one flowing line of text ("ማውጫ ገጽ ምዕራፍ አንድ ጓደኝነት 1 ምዕራፍ ሁለት … 14"),
+            // which the line-based contents check cannot see; the flowing parse recognises them.
+            $isToc = $this->unitLooksLikeContents($head)
+                || ($page <= 12 && count($this->unitFlowingContents($head)) >= 3);
+            if ($isToc) {
+                $tocPages[] = $page;
                 continue;
             }
             $n = $this->unitNumberAtTop($head, $title);
             if ($n !== null && $n >= 1 && $n <= 40) {
-                $cands[$n][] = [(int) $row['page_number'], $title];
+                $cands[$n][] = [$page, $title];
+            }
+            $hasOpener = $this->unitIsOpener($head);
+            $wn = $this->unitWeakHeading($head, $hasOpener);
+            if ($wn !== null) {
+                $weak[$wn][] = $page;
+            }
+            if ($hasOpener) {
+                $openers[] = $page;
             }
         }
         [$starts, $titles] = $this->unitPickStarts($cands);
 
         $lastBookPage = (int) end($rows)['page_number'];
         $starts = $this->unitApplyContents($db, (int) $grade, (string) $book, $starts, $tocPages, $lastBookPage);
+        $starts = $this->unitFillFromOpeners($starts, $openers, $weak);
+        $starts = $this->unitFillFromWeak($starts, $weak, $lastBookPage);
 
         if (!isset($starts[$unit])) {
             return null;
@@ -438,6 +455,11 @@ trait UnitReview
                     $toc[$n] = $printed;
                 }
             }
+            foreach ($this->unitFlowingContents($content) as $n => $printed) {
+                if (!isset($toc[$n])) {
+                    $toc[$n] = $printed;
+                }
+            }
         }
         // Printed pages must rise with the unit number, otherwise the line was misread.
         ksort($toc);
@@ -493,6 +515,227 @@ trait UnitReview
             $starts[$n] = $page;
         }
         ksort($starts);
+
+        return $starts;
+    }
+
+    /**
+     * Unit => printed page from a contents page written as flowing text, where the entries are not on
+     * separate lines: "ምዕራፍ አንድ ጓደኝነት 1 ምዕራፍ ሁለት ጽዳትና ንጽህና 14 ምዕራፍ ሶስት ልማድ 30 …".
+     * Only entries whose printed pages rise with the unit number are kept.
+     *
+     * @return array<int,int>
+     */
+    private function unitFlowingContents(string $content): array
+    {
+        $out = [];
+        $num = $this->unitNumberPattern();
+        $word = '(?:UNIT|Unit|CHAPTER|Chapter|ም[ዕእጽፅ]ራፍ)';
+        if (!preg_match_all('/' . $word . '\s*(' . $num . ')\b[^0-9\n]{0,45}?(\d{1,3})(?=\s*(?:' . $word . '|\n|$))/u', $content, $all, PREG_SET_ORDER)) {
+            return $out;
+        }
+        foreach ($all as $m) {
+            $n = $this->unitNumberFromToken($m[1]);
+            if ($n !== null && !isset($out[$n])) {
+                $out[$n] = (int) $m[2];
+            }
+        }
+        ksort($out);
+        $clean = [];
+        $prev = 0;
+        foreach ($out as $n => $printed) {
+            if ($printed > $prev) {
+                $clean[$n] = $printed;
+                $prev = $printed;
+            }
+        }
+
+        return $clean;
+    }
+
+    /** An Amharic unit opener page: it carries the unit's expected-outcomes block near the top. */
+    private function unitIsOpener(string $head): bool
+    {
+        return (bool) preg_match('/(?:ከ|የ)?ም[ዕእጽፅ]ራፉ\s+(?:የሚጠበቅ|የሚጠበቁ|የመማር)/u', mb_substr($head, 0, 1200));
+    }
+
+    /**
+     * A heading-like unit mention near a page top, for books whose real heading sits lower than the strict
+     * top check allows (running heads first, or the outcomes block before the title). Mentions inside a
+     * sentence ("In Unit 4, you were introduced…"), summary/end-of-unit pages and glued references
+     * ("በምዕራፍ አንድ") do not count.
+     */
+    private function unitWeakHeading(string $head, bool $hasOpener): ?int
+    {
+        $w = mb_substr($head, 0, 1000);
+        if (mb_strpos($w, 'ማጠቃለያ') !== false) {
+            return null;
+        }
+        $num = $this->unitNumberPattern();
+        if (!preg_match_all('/(?:UNIT|Unit|CHAPTER|Chapter|ም[ዕእጽፅ]ራፍ)\s*(' . $num . ')\b/u', $w, $all, PREG_OFFSET_CAPTURE)) {
+            return null;
+        }
+        foreach ($all[0] as $i => $full) {
+            $charPos = mb_strlen(substr($w, 0, $full[1]));
+            $n = $this->unitNumberFromToken($all[1][$i][0]);
+            if ($n === null || $n < 1 || $n > 40) {
+                continue;
+            }
+            if ($charPos > 0 && preg_match('/[\x{1200}-\x{137F}]/u', mb_substr($w, $charPos - 1, 1))) {
+                continue; // glued to the previous word: a reference, not a heading
+            }
+            $endChar = $charPos + mb_strlen($full[0]);
+            if (mb_strpos(mb_substr($w, $endChar, 14), 'ማጠቃለያ') !== false) {
+                continue;
+            }
+            $before = mb_substr($w, max(0, $charPos - 40), min(40, $charPos));
+            if (preg_match('/summary|review|exercises|answers|end\s+of|questions/i', $before)) {
+                continue;
+            }
+            if (preg_match('/(\S+)\s*$/u', $before, $tm)) {
+                $token = $tm[1];
+                if (preg_match('/[a-z]/', $token)) {
+                    continue; // a word before it ("In Unit 4"): a sentence mention
+                }
+                if (preg_match('/^[\x{1200}-\x{1368}]{2,}$/u', $token)) {
+                    continue; // an Amharic word before it: a sentence mention (page numbers and Ge'ez numerals pass)
+                }
+            }
+            $after = ltrim(mb_substr($w, $endChar, 3));
+            if ($after !== '' && !preg_match('/^[A-Z\x{1200}-\x{137F}:\n]/u', $after)) {
+                continue; // a heading is followed by its title, not by a comma and a sentence
+            }
+            if ($charPos <= 400 || $hasOpener) {
+                return $n;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Fill units that are still missing from the book's opener pages. Openers are numbered by counting from
+     * an anchor: an opener that coincides with a known start (or a weak heading) fixes its unit number, and
+     * the others count from the nearest anchor. With no anchor at all, openers count from 1 only when no
+     * weak heading contradicts that numbering.
+     *
+     * @param array<int,int> $starts
+     * @param int[] $openers
+     * @param array<int,int[]> $weak
+     * @return array<int,int>
+     */
+    private function unitFillFromOpeners(array $starts, array $openers, array $weak): array
+    {
+        if (count($openers) < 2) {
+            return $starts;
+        }
+        $anchors = []; // opener index => unit number
+        foreach ($openers as $i => $page) {
+            foreach ($starts as $n => $startPage) {
+                if (abs($startPage - $page) <= 2) {
+                    $anchors[$i] = $n;
+                }
+            }
+            foreach ($weak as $n => $pages) {
+                if (in_array($page, $pages, true)) {
+                    $anchors[$i] = $n;
+                }
+            }
+        }
+        $assign = [];
+        if ($anchors) {
+            foreach ($openers as $i => $page) {
+                if (isset($anchors[$i])) {
+                    $assign[$i] = $anchors[$i];
+                    continue;
+                }
+                $prev = null;
+                $next = null;
+                foreach ($anchors as $j => $n) {
+                    if ($j < $i) { $prev = $j; }
+                    if ($j > $i && $next === null) { $next = $j; }
+                }
+                if ($prev !== null) {
+                    $assign[$i] = $anchors[$prev] + ($i - $prev);
+                } elseif ($next !== null) {
+                    $assign[$i] = $anchors[$next] - ($next - $i);
+                }
+            }
+        } else {
+            $contradicted = false;
+            foreach ($openers as $i => $page) {
+                foreach ($weak as $n => $pages) {
+                    if (in_array($page, $pages, true) && $n !== $i + 1) {
+                        $contradicted = true;
+                    }
+                }
+            }
+            if (!$contradicted && count($openers) >= 3) {
+                foreach ($openers as $i => $page) {
+                    $assign[$i] = $i + 1;
+                }
+            }
+        }
+        foreach ($openers as $i => $page) {
+            $n = $assign[$i] ?? null;
+            if ($n === null || $n < 1 || isset($starts[$n])) {
+                continue;
+            }
+            foreach ($weak as $wn => $pages) {
+                if ($wn !== $n && in_array($page, $pages, true)) {
+                    continue 2; // a numbered heading on this page disagrees
+                }
+            }
+            $before = array_filter($starts, fn ($p, $k) => $k < $n, ARRAY_FILTER_USE_BOTH);
+            $after = array_filter($starts, fn ($p, $k) => $k > $n, ARRAY_FILTER_USE_BOTH);
+            if (($before && $page <= max($before)) || ($after && $page >= min($after))) {
+                continue;
+            }
+            if ($before && $page - max($before) < self::UNIT_MIN_PAGES) {
+                continue;
+            }
+            $starts[$n] = $page;
+        }
+        ksort($starts);
+
+        return $starts;
+    }
+
+    /**
+     * Fill units that are still missing from weak headings, in rising order. A fill must sit after the
+     * previous unit and before the next, near the units already known, and leave a plausible unit length.
+     *
+     * @param array<int,int> $starts
+     * @param array<int,int[]> $weak
+     * @return array<int,int>
+     */
+    private function unitFillFromWeak(array $starts, array $weak, int $lastBookPage): array
+    {
+        ksort($weak);
+        $maxKnown = $starts ? max(array_keys($starts)) : 0;
+        foreach ($weak as $n => $pages) {
+            if (isset($starts[$n]) || $n > $maxKnown + 2) {
+                continue;
+            }
+            $before = array_filter($starts, fn ($p, $k) => $k < $n, ARRAY_FILTER_USE_BOTH);
+            $after = array_filter($starts, fn ($p, $k) => $k > $n, ARRAY_FILTER_USE_BOTH);
+            foreach ($pages as $page) {
+                if (($before && $page <= max($before)) || ($after && $page >= min($after))) {
+                    continue;
+                }
+                if ($before && $page - max($before) < self::UNIT_MIN_PAGES) {
+                    continue;
+                }
+                $end = $after ? min($after) - 1 : $lastBookPage;
+                if ($end - $page + 1 < 6) {
+                    continue;
+                }
+                $starts[$n] = $page;
+                $maxKnown = max($maxKnown, $n);
+                break;
+            }
+            ksort($starts);
+        }
 
         return $starts;
     }
