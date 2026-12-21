@@ -16,11 +16,110 @@ class PhotoHelpScreen extends StatefulWidget {
 }
 
 class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
-  static const _subjects = [
-    'Mathematics', 'Biology', 'Chemistry', 'Physics', 'English', 'Amharic',
-    'General Science', 'History', 'Geography', 'Economics',
-    'Citizenship', 'Social Studies', 'Information Technology',
+  // Subjects follow the chosen grade: grades 1-6 learn in Amharic (names
+  // shown in Amharic), grades 7-8 have General Science and Social Studies
+  // (no Physics/Chemistry/Biology), grades 9-12 have them separately.
+  // The list comes from the grade's books; this curriculum list is the
+  // fallback until it loads.
+  static const _subjectOrder = [
+    'Amharic', 'Mathematics', 'English', 'General Science', 'Physics',
+    'Chemistry', 'Biology', 'Social Studies', 'History', 'Geography',
+    'Economics', 'Citizenship', 'Information Technology', 'Agriculture',
+    'Arts', 'Career & Technical Education', 'Physical Education',
   ];
+
+  static const _amharicSubjectLabels = {
+    'Amharic': 'አማርኛ',
+    'Mathematics': 'ሒሳብ',
+    'English': 'እንግሊዝኛ',
+    'General Science': 'አጠቃላይ ሳይንስ',
+    'Physics': 'ፊዚክስ',
+    'Chemistry': 'ኬሚስትሪ',
+    'Biology': 'ባዮሎጂ',
+    'Social Studies': 'ማህበራዊ ሳይንስ',
+    'History': 'ታሪክ',
+    'Geography': 'ጂኦግራፊ',
+    'Economics': 'ኢኮኖሚክስ',
+    'Citizenship': 'ዜግነት',
+    'Information Technology': 'የመረጃ ቴክኖሎጂ',
+    'Agriculture': 'ግብርና',
+    'Arts': 'ስነ-ጥበብ',
+    'Career & Technical Education': 'ሙያና ቴክኒክ',
+    'Physical Education': 'ስፖርት',
+  };
+
+  static List<String> _fallbackSubjectsForGrade(int grade) {
+    if (grade <= 6) {
+      return const [
+        'Amharic', 'Mathematics', 'English', 'General Science',
+        'Citizenship', 'Arts', 'Physical Education',
+      ];
+    }
+    if (grade <= 8) {
+      return const [
+        'Amharic', 'Mathematics', 'English', 'General Science',
+        'Social Studies', 'Citizenship', 'Arts',
+        'Career & Technical Education', 'Information Technology',
+        'Physical Education',
+      ];
+    }
+    return const [
+      'Mathematics', 'Physics', 'Chemistry', 'Biology', 'English',
+      'Amharic', 'History', 'Geography', 'Economics', 'Citizenship',
+      'Information Technology', 'Agriculture', 'Physical Education',
+    ];
+  }
+
+  final Map<int, List<String>> _gradeSubjects = {};
+
+  List<String> get _subjects {
+    final found = _gradeSubjects[_grade] ?? _fallbackSubjectsForGrade(_grade);
+    final ordered = _subjectOrder.where(found.contains).toList();
+    ordered.addAll(found.where((s) => !_subjectOrder.contains(s)));
+    return ordered;
+  }
+
+  String _subjectLabel(String key) =>
+      _grade <= 6 ? (_amharicSubjectLabels[key] ?? key) : key;
+
+  void _fixSubject() {
+    final subjects = _subjects;
+    if (!subjects.contains(_subject)) {
+      _subject = subjects.contains('Mathematics')
+          ? 'Mathematics'
+          : subjects.first;
+    }
+  }
+
+  Future<void> _loadGradeSubjects() async {
+    if (_gradeSubjects.containsKey(_grade)) return;
+    final g = _grade;
+    try {
+      final res = await _api.safeCall(() => _api.dio.get(
+            '/ai/textbook/books',
+            queryParameters: {'grade': g},
+          ));
+      final dynamic data = res.data;
+      final items = data is Map
+          ? (data['data'] is List ? data['data'] as List : const [])
+          : (data is List ? data : const []);
+      final subjects = <String>[];
+      for (final b in items) {
+        if (b is Map && b['subject'] != null) {
+          final s = b['subject'].toString().trim();
+          if (s.isNotEmpty && !subjects.contains(s)) subjects.add(s);
+        }
+      }
+      if (subjects.isNotEmpty && mounted) {
+        setState(() {
+          _gradeSubjects[g] = subjects;
+          _fixSubject();
+        });
+      }
+    } catch (_) {
+      // Keep the curriculum fallback for this grade.
+    }
+  }
   static const _titles = ['ትንሽ ፍንጭ', 'የመፅሃፍ ገፅ', 'ተመሳሳይ ምሳሌ', 'ሙሉ መፍትሄ'];
   static const _nextLabels = ['መፅሃፉን አሳየኝ', 'ተመሳሳይ ምሳሌ አሳየኝ', 'ሙከራዬን ላክና መፍትሄ አሳይ'];
 
@@ -52,6 +151,7 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
   @override
   void initState() {
     super.initState();
+    _loadGradeSubjects();
     _loadTrack();
   }
 
@@ -288,7 +388,7 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
     var firstStep = false;
     setState(() {
       _loading = false;
-      final data = res.data;
+      final dynamic data = res.data;
       if (res.success && data != null && data['session_id'] != null) {
         _sessionId = data['session_id'] as String;
         _question = data['question']?.toString() ?? '';
@@ -389,14 +489,22 @@ class _PhotoHelpScreenState extends State<PhotoHelpScreen> {
             DropdownButton<int>(
               value: _grade,
               items: [for (var g = 1; g <= 12; g++) DropdownMenuItem(value: g, child: Text('$gኛ ክፍል'))],
-              onChanged: _loading ? null : (v) => setState(() => _grade = v!),
+              onChanged: _loading
+                  ? null
+                  : (v) {
+                      setState(() {
+                        _grade = v!;
+                        _fixSubject();
+                      });
+                      _loadGradeSubjects();
+                    },
             ),
             const SizedBox(width: 16),
             Expanded(
               child: DropdownButton<String>(
                 isExpanded: true,
                 value: _subject,
-                items: [for (final s in _subjects) DropdownMenuItem(value: s, child: Text(s))],
+                items: [for (final s in _subjects) DropdownMenuItem(value: s, child: Text(_subjectLabel(s)))],
                 onChanged: _loading ? null : (v) => setState(() => _subject = v!),
               ),
             ),
