@@ -50,12 +50,120 @@ class _AiScreenState extends State<AiScreen> {
   Map<String, dynamic>? _selectedPageForSplitView;
   bool _showSplitBookPanel = false;
 
-  static const _schoolSubjects = [
-    'All', 'Mathematics', 'Biology', 'Chemistry', 'Physics',
-    'English', 'History', 'Geography', 'Economics',
-    'Citizenship', 'Social Studies', 'Information Technology',
-    'General Science',
+  // Subject options follow the selected grade(s): the books that exist for
+  // that grade (from /ai/textbook/books). Grades 1-6 learn in Amharic, so
+  // their subject names show in Amharic. Grades 7-8 have General Science
+  // and Social Studies (no Physics/Chemistry/Biology); grades 9-12 have
+  // Physics, Chemistry and Biology separately.
+  static const _subjectOrder = [
+    'Amharic', 'Mathematics', 'English', 'General Science', 'Physics',
+    'Chemistry', 'Biology', 'Social Studies', 'History', 'Geography',
+    'Economics', 'Citizenship', 'Information Technology', 'Agriculture',
+    'Arts', 'Career & Technical Education', 'Physical Education',
   ];
+
+  static const _amharicSubjectLabels = {
+    'All': 'ሁሉም',
+    'Amharic': 'አማርኛ',
+    'Mathematics': 'ሒሳብ',
+    'English': 'እንግሊዝኛ',
+    'General Science': 'አጠቃላይ ሳይንስ',
+    'Physics': 'ፊዚክስ',
+    'Chemistry': 'ኬሚስትሪ',
+    'Biology': 'ባዮሎጂ',
+    'Social Studies': 'ማህበራዊ ሳይንስ',
+    'History': 'ታሪክ',
+    'Geography': 'ጂኦግራፊ',
+    'Economics': 'ኢኮኖሚክስ',
+    'Citizenship': 'ዜግነት',
+    'Information Technology': 'የመረጃ ቴክኖሎጂ',
+    'Agriculture': 'ግብርና',
+    'Arts': 'ስነ-ጥበብ',
+    'Career & Technical Education': 'ሙያና ቴክኒክ',
+    'Physical Education': 'ስፖርት',
+  };
+
+  // Curriculum subjects per band, used until the books list loads (and if
+  // the request fails), so the options are never wrong for the grade.
+  static List<String> _fallbackSubjectsForGrade(int grade) {
+    if (grade <= 6) {
+      return const [
+        'Amharic', 'Mathematics', 'English', 'General Science',
+        'Citizenship', 'Arts', 'Physical Education',
+      ];
+    }
+    if (grade <= 8) {
+      return const [
+        'Amharic', 'Mathematics', 'English', 'General Science',
+        'Social Studies', 'Citizenship', 'Arts',
+        'Career & Technical Education', 'Information Technology',
+        'Physical Education',
+      ];
+    }
+    return const [
+      'Mathematics', 'Physics', 'Chemistry', 'Biology', 'English',
+      'Amharic', 'History', 'Geography', 'Economics', 'Citizenship',
+      'Information Technology', 'Agriculture', 'Physical Education',
+    ];
+  }
+
+  final Map<int, List<String>> _gradeSubjects = {};
+
+  List<String> get _schoolSubjectKeys {
+    final found = <String>{};
+    for (final g in _selectedGrades) {
+      if (g > 12) continue;
+      found.addAll(_gradeSubjects[g] ?? _fallbackSubjectsForGrade(g));
+    }
+    final ordered = _subjectOrder.where(found.contains).toList();
+    ordered.addAll(found.where((s) => !_subjectOrder.contains(s)));
+    return ordered;
+  }
+
+  bool get _useAmharicSubjectLabels =>
+      _selectedGrades.isNotEmpty && _selectedGrades.every((g) => g <= 6);
+
+  String _subjectLabel(String key) => _useAmharicSubjectLabels
+      ? (_amharicSubjectLabels[key] ?? key)
+      : key;
+
+  Future<void> _loadGradeSubjects({StateSetter? sheetSetState}) async {
+    final missing = _selectedGrades
+        .where((g) => g <= 12 && !_gradeSubjects.containsKey(g))
+        .toList();
+    if (missing.isEmpty) return;
+    for (final g in missing) {
+      try {
+        final res = await _api.safeCall(() => _api.dio.get(
+              '/ai/textbook/books',
+              queryParameters: {'grade': g},
+            ));
+        final dynamic data = res.data;
+        final items = data is Map
+            ? (data['data'] is List ? data['data'] as List : const [])
+            : (data is List ? data : const []);
+        final subjects = <String>[];
+        for (final b in items) {
+          if (b is Map && b['subject'] != null) {
+            final s = b['subject'].toString().trim();
+            if (s.isNotEmpty && !subjects.contains(s)) subjects.add(s);
+          }
+        }
+        if (subjects.isNotEmpty) _gradeSubjects[g] = subjects;
+      } catch (_) {
+        // Keep the curriculum fallback for this grade.
+      }
+    }
+    if (!mounted) return;
+    setState(_resetSubjectIfInvalid);
+    sheetSetState?.call(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadGradeSubjects();
+  }
 
   static const _collegeDepartments = <Map<String, String>>[
     {'key': 'All', 'label': 'All Depts'},
@@ -125,8 +233,10 @@ class _AiScreenState extends State<AiScreen> {
     }
 
     String subjLabel = _selectedSubject == 'All'
-        ? (_isCollegeSelected ? 'All Depts' : 'All Subjects')
-        : _selectedSubject.replaceAll('_', ' ');
+        ? (_isCollegeSelected
+            ? 'All Depts'
+            : (_useAmharicSubjectLabels ? 'ሁሉም ትምህርቶች' : 'All Subjects'))
+        : _subjectLabel(_selectedSubject.replaceAll('_', ' '));
     if (_selectedModuleOrChapter != null && _selectedModuleOrChapter!.isNotEmpty) {
       final shortMod = _selectedModuleOrChapter!.contains(' - ')
           ? _selectedModuleOrChapter!.split(' - ').last
@@ -146,7 +256,7 @@ class _AiScreenState extends State<AiScreen> {
   void _resetSubjectIfInvalid() {
     final validKeys = _isCollegeSelected
         ? _collegeDepartments.map((d) => d['key']!).toSet()
-        : _schoolSubjects.toSet();
+        : {'All', ..._schoolSubjectKeys};
     if (!validKeys.contains(_selectedSubject)) {
       _selectedSubject = 'All';
     }
@@ -363,7 +473,11 @@ class _AiScreenState extends State<AiScreen> {
         builder: (ctx, sheetSetState) {
           final subjectItems = _isCollegeSelected
               ? _collegeDepartments
-              : _schoolSubjects.map((s) => {'key': s, 'label': s}).toList();
+              : [
+                  {'key': 'All', 'label': _subjectLabel('All')},
+                  for (final s in _schoolSubjectKeys)
+                    {'key': s, 'label': _subjectLabel(s)},
+                ];
 
           return DraggableScrollableSheet(
             expand: false,
@@ -427,6 +541,7 @@ class _AiScreenState extends State<AiScreen> {
                                   _resetSubjectIfInvalid();
                                 });
                                 sheetSetState(() {});
+                                _loadGradeSubjects(sheetSetState: sheetSetState);
                                 _loadModulesOrChapters(sheetSetState: sheetSetState);
                               },
                             ),
@@ -463,6 +578,7 @@ class _AiScreenState extends State<AiScreen> {
                                 _resetSubjectIfInvalid();
                               });
                               sheetSetState(() {});
+                              _loadGradeSubjects(sheetSetState: sheetSetState);
                               _loadModulesOrChapters(sheetSetState: sheetSetState);
                             },
                           );
@@ -495,6 +611,7 @@ class _AiScreenState extends State<AiScreen> {
                             onSelected: (_) {
                               setState(() => _selectedSubject = key);
                               sheetSetState(() {});
+                              _loadGradeSubjects(sheetSetState: sheetSetState);
                               _loadModulesOrChapters(sheetSetState: sheetSetState);
                             },
                           );
