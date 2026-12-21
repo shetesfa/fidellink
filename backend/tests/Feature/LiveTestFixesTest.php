@@ -178,6 +178,47 @@ class LiveTestFixesTest extends TestCase
         $this->assertSame(37, $u3->json('data.pages.from'));
     }
 
+    public function test_flowing_contents_and_opener_pages_place_amharic_units(): void
+    {
+        // Grade 5 Amharic shape (live failure 2026-12-18): the contents is one flowing line, unit 1 has no
+        // "ምዕራፍ አንድ" heading (only the outcomes block), unit 3's heading sits after its outcomes text.
+        // Scan page = printed page + 7.
+        $pages = [];
+        for ($p = 1; $p <= 60; $p++) {
+            $pages[$p] = "የመማሪያ ጽሑፍ {$p}";
+        }
+        $pages[4] = "ማውጫ ገጽ ምዕራፍ አንድ ጓደኝነት 1 ምዕራፍ ሁለት ጽዳትና ንጽህና 14 ምዕራፍ ሶስት ልማድ 30";
+        $pages[8] = "አማርኛ ፭ኛ ክፍል 1 ፩ ከምዕራፉ የሚጠበቅ ውጤት፡ ይህንን ምዕራፍ ተምራችሁ ከጨረሳችሁ በኋላ ስለጓደኝነት ታወራላችሁ";
+        $pages[21] = "14 ፲፬ ምዕራፍ ሁለት ጽዳትና ንጽሕና ከምዕራፉ የሚጠበቅ ውጤት ይህንን ምዕራፍ ተምራችሁ";
+        $pages[37] = "30 ፴ ከምዕራፉ የሚጠበቁ ውጤቶች፡ ከዚህ ምዕራፍ ትምህርት በኋላ ተማሪዎች አንድን ታሪክ ታዳምጣላችሁ ምዕራፍ ሶስት ልማድ";
+        $this->useBook(5, 'Amharic', $pages);
+
+        $this->assertSame([8, 20], [$this->outline(5, 'Amharic', 1)->json('data.pages.from'), $this->outline(5, 'Amharic', 1)->json('data.pages.to')]);
+        $this->assertSame([21, 36], [$this->outline(5, 'Amharic', 2)->json('data.pages.from'), $this->outline(5, 'Amharic', 2)->json('data.pages.to')]);
+        $this->assertSame(37, $this->outline(5, 'Amharic', 3)->json('data.pages.from'));
+    }
+
+    public function test_section_number_book_units_come_from_opener_pages(): void
+    {
+        // Grade 6 Mathematics shape (live failure 2026-12-18): no "ምዕራፍ N" headings in the body, only
+        // section numbers and opener outcomes blocks (one OCR'd as የምፅራፉ). Summary pages must not count.
+        $pages = [];
+        for ($p = 1; $p <= 90; $p++) {
+            $pages[$p] = "የሂሳብ ጽሑፍ {$p}";
+        }
+        $pages[6] = "የምፅራፉ የመማር ውጤቶች፡- ከዚህ ምፅራፍ ትምህርት በኋላ ተማሪዎች የተካፋይነት ደንቦችን ትተገብራላችሁ";
+        $pages[9] = "1.2 የተካፋይነት ጽንሰ ሃሳብ የንዑስ ርዕሱ የመማር ብቃት";
+        $pages[35] = "የምዕራፍ አንድ ማጠቃለያ ለማንኛውም ሙሉ ቁጥር";
+        $pages[39] = "ክፍልፋዮች፣ አስርዮሾች አና መቶኛዎች የምዕራፉ የመማር ውጤቶች ከዚህ ምፅራፍ ትምህርት በኋላ";
+        $pages[61] = "የምዕራፍ ሁለት ማጠቃለያ አንድን ክፍልፋይ በዝቅተኛ ሂሳባዊ ቃል ለመግለጽ";
+        $pages[64] = "የምፅራፉ የመማር ውጤቶች:- ከዚህ ምፅራፍ ትምህርት በኋላ ተማሪዎች ክፍልፋይ እና አስርዮሽ ቁጥሮችን መደመር";
+        $this->useBook(6, 'Mathematics', $pages);
+
+        $this->assertSame([6, 38], [$this->outline(6, 'Mathematics', 1)->json('data.pages.from'), $this->outline(6, 'Mathematics', 1)->json('data.pages.to')]);
+        $this->assertSame([39, 63], [$this->outline(6, 'Mathematics', 2)->json('data.pages.from'), $this->outline(6, 'Mathematics', 2)->json('data.pages.to')]);
+        $this->assertSame(64, $this->outline(6, 'Mathematics', 3)->json('data.pages.from'));
+    }
+
     public function test_the_earliest_title_page_wins_over_a_later_page_that_mentions_the_chapter(): void
     {
         $pages = [];
