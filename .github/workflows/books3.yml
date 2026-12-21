@@ -1,0 +1,56 @@
+name: Load G9 Physics + G8 Social Studies
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/books3.yml'
+permissions:
+  contents: write
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Install tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+      - name: Download, render and ingest books
+        run: |
+          mkdir -p /tmp/pdf
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+          dl() {
+            url=$1; out=$2; want=$3
+            for i in 1 2 3; do
+              curl -sL -A "$UA" -o "$out" "$url"
+              pages=$(pdfinfo "$out" 2>/dev/null | awk '/^Pages/{print $2}')
+              echo "download $out attempt $i pages=${pages:-none} size=$(stat -c%s "$out" 2>/dev/null)"
+              if [ "$pages" = "$want" ]; then return 0; fi
+              sleep 5
+            done
+            echo "WARN: $out pages=$pages want=$want"
+            [ "${pages:-0}" -gt 50 ]
+          }
+          load() {
+            grade=$1; subject=$2; pdf=$3
+            dir="textbook_ai/data/page_images/grade_${grade}/$(echo "$subject" | tr ' ' '_')"
+            echo "== G$grade $subject $(pdfinfo $pdf | grep Pages)"
+            mkdir -p "$dir"
+            pdftoppm -jpeg -r 120 -jpegopt quality=85 "$pdf" /tmp/pdf/out
+            for f in /tmp/pdf/out-*.jpg; do
+              n=$(basename "$f" | sed 's/out-0*\([0-9]*\)\.jpg/\1/')
+              mv "$f" "$dir/$(printf 'p%04d.jpg' $n)"
+            done
+            ls "$dir" | wc -l
+            python3 textbook_ai/scripts/ingest_book.py "$grade" "$subject" "$pdf" textbook_ai/data/textbooks.db
+          }
+          dl "https://kehulum.com/bfile_asset/books_91/collection/grade-9-physics-new-curriculum--student-textbook-kehulumcom1759930084a307.pdf" /tmp/pdf/g9physics.pdf 183 && load 9 "Physics" /tmp/pdf/g9physics.pdf || echo "SKIP G9 Physics"
+          dl "https://content.temari.et/textbooks/521b7957/Grade-8-Social-Studies_Student-Textbook_English.pdf" /tmp/pdf/g8social.pdf 213 && load 8 "Social Studies" /tmp/pdf/g8social.pdf || echo "SKIP G8 Social Studies"
+          python3 -c "import sqlite3; c=sqlite3.connect('textbook_ai/data/textbooks.db'); print('total pages:', c.execute('select count(*) from textbook_pages').fetchone()[0]); print(c.execute(\"select grade,subject,count(*) from textbook_pages where (grade=9 and subject='Physics') or (grade=8 and subject='Social Studies') group by grade,subject\").fetchall())"
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add textbook_ai/data/page_images textbook_ai/data/textbooks.db
+          git commit -m "data: Grade 9 Physics + Grade 8 Social Studies (text + page images)" || echo "nothing to commit"
+          git push
